@@ -1,0 +1,188 @@
+/**
+ * بيانات المتجر — الأصوات والحِزم الصوتية
+ * مسار الملف: func/voiceshop.js
+ *
+ * كل ما يشتريه المستخدم ينتهي تلقائياً بعد 24 ساعة.
+ */
+
+("use strict");
+
+const path = require("path");
+const fs = require("fs");
+
+const DATA_PATH = path.join(process.cwd(), "database", "data", "voiceShop.json");
+
+/* ————————————————— المتجر ————————————————— */
+
+/** عناصر المتجر الرئيسية (كلها ذات معنى) */
+const SHOP_ITEMS = [
+	{ id: 1, key: "voices", name: "VOICES", emoji: "🎙️", desc: "change how the bot talks to you", type: "voice" },
+	{ id: 2, key: "packs", name: "SOUND PACKS", emoji: "🎧", desc: "audio packs the bot sends on demand", type: "pack" },
+	{ id: 3, key: "mute", name: "KICK / MUTE", emoji: "🔇", desc: "block a member from the bot", type: "mute" },
+	{ id: 4, key: "shield", name: "SHIELD", emoji: "🛡️", desc: "nobody can rob you for 24h", type: "shield" }
+];
+
+/** الأصوات المرتّبة من الأرخص (المجاني) إلى الأغلى */
+const VOICE_ITEMS = [
+	{ id: 1, key: "default", name: "DEFAULT", emoji: "🎙️", voice: "jamal", price: 0, desc: "Arabic - thick & confident" },
+	{ id: 2, key: "shakir", name: "SHAKIR", emoji: "😏", voice: "shakir", price: 1200, desc: "Egyptian - cheeky & light" },
+	{ id: 3, key: "laith", name: "LAITH", emoji: "🔥", voice: "laith", price: 1500, desc: "Levant - young & strong" },
+	{ id: 4, key: "hamed", name: "HAMED", emoji: "💪", voice: "hamed", price: 1800, desc: "Gulf - very deep" },
+	{ id: 5, key: "amany", name: "AMANY", emoji: "🌸", voice: "amany", price: 2000, desc: "Levant - soft & gentle" },
+	{ id: 6, key: "salma", name: "SALMA", emoji: "✨", voice: "salma", price: 2400, desc: "Egyptian - warm tone" },
+	{ id: 7, key: "mouna", name: "MOUNA", emoji: "💫", voice: "mouna", price: 3000, desc: "Moroccan - warm & charming" },
+	{ id: 8, key: "zariyah", name: "ZARIYAH", emoji: "👑", voice: "zariyah", price: 4000, desc: "Gulf - the premium one" }
+];
+
+/** الحِزَم الصوتية (sequencer) */
+const PACK_ITEMS = [
+	{
+		id: 1,
+		key: "kafat",
+		name: "KAFAT PACK",
+		emoji: "💋",
+		price: 6000,
+		desc: "voice lines that change the mood"
+	}
+];
+
+/* ————————————————— المؤثرات الصوتية ————————————————— */
+
+/** أصوات وصفية قصيرة (روابط مباشرة) */
+const SFX = {
+	lick: "https://www.myinstants.com/media/sounds/roblox-ice-cream-lick-sfx.mp3",
+	lick2: "https://www.myinstants.com/media/sounds/regretevator-lick-sound.mp3",
+	slurp: "https://www.myinstants.com/media/sounds/slurp.mp3",
+	ahh: "https://www.myinstants.com/media/sounds/ah.mp3"
+};
+
+/** مقاطع مكوّن التكفات (بالترتيب — مع فاصل 10 ثوانٍ) */
+const KAFAT_SEQUENCE = [
+	{ text: "احححححح", rate: "+2%", mood: "hot" },
+	{ sfx: "lick", rate: "+5%" },
+	{ text: "همممم… ايس كريم ولا أحلى ولا أطيب", rate: "+2%", mood: "hot" },
+	{ text: "واه شحال كبير", rate: "-5%", mood: "hot" },
+	{ text: "اش هاد كوكاوة عندك", rate: "+2%", mood: "teasing" },
+	{ sfx: "slurp" },
+	{ text: "اجي نسخنو فهاد البرد ابب", rate: "-2%", mood: "hot" },
+	{ sfx: "lick2" },
+	{ sfx: "ahh" },
+	{ text: "مكرهتش هاد الخير يدخل فيا", rate: "+2%", mood: "hot" }
+];
+
+/* ————————————————— الحالة ————————————————— */
+
+let state = null;
+
+function loadState() {
+	if (state) return state;
+	try {
+		state = fs.existsSync(DATA_PATH) ? JSON.parse(fs.readFileSync(DATA_PATH, "utf8")) : { users: {} };
+	}
+	catch (error) {
+		state = { users: {} };
+	}
+	if (!state || typeof state.users !== "object") state = { users: {} };
+	return state;
+}
+
+function saveState() {
+	try {
+		fs.mkdirSync(path.dirname(DATA_PATH), { recursive: true });
+		fs.writeFileSync(DATA_PATH, JSON.stringify(state, null, 2));
+	}
+	catch (error) {
+		console.log("[voiceshop] تعذّر الحفظ:", error.message);
+	}
+}
+
+function userData(userID) {
+	const data = loadState();
+	const id = String(userID);
+	if (!data.users[id]) data.users[id] = { voice: null, items: {} };
+	return data.users[id];
+}
+
+function activeVoice(userID) {
+	const record = userData(userID);
+	if (record.voice && record.voice.expiresAt > Date.now()) return record.voice.voice;
+	return "jamal";
+}
+
+function isOwned(userID, kind, key) {
+	const record = userData(userID);
+	const item = record.items[`${kind}:${key}`];
+	if (!item) return false;
+	if (item.expiresAt > Date.now()) return true;
+	// انتهى
+	delete record.items[`${kind}:${key}`];
+	saveState();
+	return false;
+}
+
+function grant(userID, kind, key, expiresAt) {
+	const record = userData(userID);
+	record.items[`${kind}:${key}`] = { expiresAt, at: Date.now() };
+	saveState();
+	return record.items[`${kind}:${key}`];
+}
+
+function setVoice(userID, voiceKey, expiresAt) {
+	const record = userData(userID);
+	record.voice = { voice: voiceKey, expiresAt, at: Date.now() };
+	saveState();
+	return record.voice;
+}
+
+function ownedItems(userID) {
+	const record = userData(userID);
+	const now = Date.now();
+	const result = [];
+	for (const [id, item] of Object.entries(record.items)) {
+		if (item.expiresAt > now) result.push({ id, ...item });
+	}
+	if (record.voice && record.voice.expiresAt > now) result.push({ id: "voice", ...record.voice });
+	return result;
+}
+
+/* ————————————————— توليد المحادثة ————————————————— */
+
+/** يحوّل الأرقام العربية إلى لاتينية */
+function toLatin(text) {
+	const map = { "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4", "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9" };
+	return String(text || "").replace(/[٠-٩]/g, d => map[d] || d);
+}
+
+/** يحذف الرموز ويحوّل الأرقام للاتينية (نسخة قديمة — تُبقى للتوافق) */
+function strip(text) {
+	return toLatin(text).replace(/[^\r\n0-9A-Za-z\u0600-\u06FF ]/g, "");
+}
+
+/** نبرة مكوّن التكفات: إيموجيات + كلمات قصيرة */
+function moodPrefix(mood) {
+	if (mood === "hot") return "🥵";
+	if (mood === "teasing") return "😏";
+	return "💋";
+}
+
+function packSequence(packKey) {
+	if (packKey === "kafat") return KAFAT_SEQUENCE;
+	return [];
+}
+
+module.exports = {
+	SHOP_ITEMS,
+	VOICE_ITEMS,
+	PACK_ITEMS,
+	SFX,
+	KAFAT_SEQUENCE,
+	activeVoice,
+	isOwned,
+	grant,
+	setVoice,
+	ownedItems,
+	packSequence,
+	toLatin,
+	strip,
+	moodPrefix
+};
