@@ -1,35 +1,69 @@
+/**
+ * /say — البوت يتكلم بصوتك الحالي (Edge Neural)
+ * مسار الملف: scripts/cmds/say.js
+ */
+
 const fs = require("fs-extra");
 const path = require("path");
-const axios = require("axios");
+const eco = require("../../func/economy.js");
+const voice = require("../../func/voice.js");
+const voiceShop = require("../../func/voiceshop.js");
 
 module.exports = {
-  config: {
-    name: "say",
-    version: "2.0",
-    author: "Acard",
-    countDown: 5,
-    role: 0,
-    shortDescription: "تحويل النص إلى صوت بالعربية",
-    longDescription: "يحول أي نص إلى صوت باستخدام Google TTS بالعربية.",
-    category: "media",
-    guide: { ar: "{p}say <نص>" }
-  },
+	config: {
+		name: "say",
+		aliases: ["tts"],
+		version: "3.0",
+		author: "Acard",
+		countDown: 4,
+		role: 0,
+		shortDescription: "يحول النص إلى رسالة صوتية بصوتك الحالي",
+		longDescription: "محرّك Microsoft Edge Neural (جودة عالية) مع احتياطي Google.",
+		category: "economy",
+		guide: { ar: "{p}say <نص> — أو بالرد على رسالة\n{p}say voices — تغيير الصوت" }
+	},
 
-  onStart: async function ({ api, event, args }) {
-    try {
-      const text = args.join(" ") || (event.messageReply?.body ?? null);
-      if (!text) return api.sendMessage("❌ يرجى كتابة نص لتحويله إلى صوت.", event.threadID, event.messageID);
+	onStart: async function ({ api, event, args, usersData }) {
+		const { senderID, threadID, messageID } = event;
+		const chat = args.join(" ").trim();
 
-      const filePath = path.join(__dirname, "cache", `${event.senderID}.mp3`);
-      const url = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(text)}&tl=ar&client=tw-ob`;
+		if (["voices", "أصوات", "صوت"].includes(chat.toLowerCase())) {
+			return api.sendMessage("🎙️ افتح المتجر: /shop ثم اختر «الأصوات»", threadID, messageID);
+		}
 
-      const response = await axios.get(url, { responseType: "arraybuffer" });
-      fs.writeFileSync(filePath, Buffer.from(response.data, "utf-8"));
+		const text = chat || (event.messageReply && event.messageReply.body) || "";
+		if (!text) return api.sendMessage("📌 اكتب النص: /say مرحبا", threadID, messageID);
 
-      await api.sendMessage({ attachment: fs.createReadStream(filePath) }, event.threadID, () => { fs.unlinkSync(filePath); });
-    } catch (error) {
-      console.error("خطأ أمر say:", error);
-      api.sendMessage("❌ حدث خطأ ما. حاول مرة أخرى لاحقاً!", event.threadID);
-    }
-  }
+		const voiceKey = voiceShop.activeVoice(senderID);
+		const cacheDir = path.join(__dirname, "cache");
+		await fs.ensureDir(cacheDir);
+		const filePath = path.join(cacheDir, `say_${senderID}_${Date.now()}.mp3`);
+
+		try {
+			api.setMessageReaction && api.setMessageReaction("⏳", messageID, () => {}, true);
+		}
+		catch (error) { /* تجاهل */ }
+
+		try {
+			await voice.synthesize({ text, voiceKey, filePath });
+			await api.sendMessage(
+				{ body: `🔊 ${voice.voiceInfo(voiceKey).label}`, attachment: fs.createReadStream(filePath) },
+				threadID,
+				messageID
+			);
+			voice.cleanup(filePath, 12000);
+			try {
+				api.setMessageReaction && api.setMessageReaction("✅", messageID, () => {}, true);
+			}
+			catch (error) { /* تجاهل */ }
+		}
+		catch (error) {
+			console.log("[say] خطأ:", error.message);
+			try {
+				api.setMessageReaction && api.setMessageReaction("❌", messageID, () => {}, true);
+			}
+			catch (e) { /* تجاهل */ }
+			api.sendMessage("❌ تعذّر توليد الصوت، جرّب نصاً أقصر", threadID, messageID);
+		}
+	}
 };
