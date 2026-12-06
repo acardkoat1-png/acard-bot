@@ -1,0 +1,211 @@
+("use strict");
+
+/**
+ * محرّك الأصوات — Acard Voice Engine
+ * مسار الملف: func/voice.js
+ *
+ * المحرّك الأساسي: Microsoft Edge Neural TTS (جودة عالية، بلا مفتاح).
+ * المحرّك الاحتياطي: Google Translate TTS (إن فشل الأول نهائياً).
+ *
+ * يُثبّت الحزم الناقصة تلقائياً مرة واحدة عند أول فشل (node-edge-tts).
+ */
+
+const fs = require("fs");
+const path = require("path");
+const { execFileSync } = require("child_process");
+
+/* ————————————————— تحميل المكتبات ————————————————— */
+
+function loadEdgeTTS() {
+	try {
+		const mod = require("node-edge-tts");
+		return mod.EdgeTTS || (mod && mod.default && mod.default.EdgeTTS) || mod;
+	}
+	catch (error) {
+		const mainFile = path.join(process.cwd(), "node_modules", "node-edge-tts", "dist", "edge-tts.js");
+		if (fs.existsSync(mainFile)) {
+			const mod = require(mainFile);
+			return mod.EdgeTTS || mod;
+		}
+		return null;
+	}
+}
+
+function tryInstall(name) {
+	try {
+		console.log(`[voice] تثبيت ${name} تلقائياً…`);
+		execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["install", name, "--no-audit", "--no-fund", "--no-save"], {
+			cwd: process.cwd(),
+			stdio: "ignore",
+			timeout: 300000
+		});
+		return true;
+	}
+	catch (error) {
+		console.log(`[voice] فشل تثبيت ${name}`);
+		return false;
+	}
+}
+
+let EdgeTTSCtor = loadEdgeTTS();
+
+function ensureEdge() {
+	if (EdgeTTSCtor) return EdgeTTSCtor;
+	if (tryInstall("node-edge-tts")) EdgeTTSCtor = loadEdgeTTS();
+	return EdgeTTSCtor;
+}
+
+/* ————————————————— الأصوات ————————————————— */
+
+const VOICES = {
+	jamal: { id: "ar-MA-JamalNeural", lang: "ar-MA", label: "جمال", desc: "صوت مغربي ثخين وواثق" },
+	mouna: { id: "ar-MA-MounaNeural", lang: "ar-MA", label: "منى", desc: "صوت مغربي نسائي دافئ" },
+	hamed: { id: "ar-SA-HamedNeural", lang: "ar-SA", label: "حامد", desc: "صوت خليجي عميق" },
+	zariyah: { id: "ar-SA-ZariyahNeural", lang: "ar-SA", label: "زارية", desc: "صوت خليجي نسائي ناعم" },
+	shakir: { id: "ar-EG-ShakirNeural", lang: "ar-EG", label: "شاكر", desc: "صوت مصري ساخر" },
+	salma: { id: "ar-EG-SalmaNeural", lang: "ar-EG", label: "سلمى", desc: "صوت مصري نسائي ناعم" },
+	amany: { id: "ar-SY-AmanyNeural", lang: "ar-SY", label: "أماني", desc: "صوت شامي نسائي" },
+	laith: { id: "ar-SY-LaithNeural", lang: "ar-SY", label: "ليث", desc: "صوت شامي ذكر" }
+};
+
+const DEFAULT_VOICE = "jamal";
+
+const ARABIC_DIGITS = { "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4", "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9" };
+
+function toLatinDigits(text) {
+	return String(text).replace(/[٠-٩]/g, d => ARABIC_DIGITS[d] || d);
+}
+
+function sanitize(text, maxLength = 300) {
+	let value = toLatinDigits(String(text || ""))
+		.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, "")
+		.replace(/https?:\/\/\S+/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
+
+	if (value.length > maxLength) value = value.slice(0, maxLength) + "…";
+	return value;
+}
+
+function sleep(ms) {
+	return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function withTimeout(promise, ms, label) {
+	let timer;
+	const guard = new Promise((resolve, reject) => {
+		timer = setTimeout(() => reject(new Error(`${label} timeout`)), ms);
+	});
+	try {
+		return await Promise.race([promise, guard]);
+	}
+	finally {
+		clearTimeout(timer);
+	}
+}
+
+/* ————————————————— التوليد ————————————————— */
+
+async function generateEdge({ text, voiceKey, filePath, rate }) {
+	const Ctor = ensureEdge();
+	if (!Ctor) throw new Error("Edge TTS غير متاح");
+
+	const voice = VOICES[voiceKey] || VOICES[DEFAULT_VOICE];
+	const tts = new Ctor({
+		voice: voice.id,
+		lang: voice.lang,
+		outputFormat: "audio-24khz-48kbitrate-mono-mp3",
+		timeout: 20000
+	});
+
+	if (rate) {
+		try { tts.setRate(rate); }
+		catch (error) { /* بعض الإصدارات لا تدعمها */ }
+	}
+
+	await withTimeout(tts.ttsPromise(text, filePath), 25000, "Edge TTS");
+
+	const size = fs.statSync(filePath).size;
+	if (size < 1200) throw new Error("ملف صوت فارغ");
+	return filePath;
+}
+
+async function generateGoogle({ text, filePath }) {
+	const https = require("https");
+	const url = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(text.slice(0, 200))}&tl=ar&client=tw-ob`;
+
+	return new Promise((resolve, reject) => {
+		const request = https.get(url, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" }, timeout: 20000 }, (response) => {
+			if (response.statusCode !== 200) {
+				response.resume();
+				return reject(new Error(`Google HTTP ${response.statusCode}`));
+			}
+			const chunks = [];
+			response.on("data", (chunk) => chunks.push(chunk));
+			response.on("end", () => {
+				const buffer = Buffer.concat(chunks);
+				if (buffer.length < 800) return reject(new Error("رد Google فارغ"));
+				fs.writeFileSync(filePath, buffer);
+				resolve(filePath);
+			});
+		});
+		request.on("error", reject);
+		request.on("timeout", () => { request.destroy(new Error("Google timeout")); });
+	});
+}
+
+/**
+ * يولّد ملف صوتي ويعيد مساره.
+ * جرّب Edge ثلاث مرات (مع فاصل) ثم Google كاحتياط.
+ */
+async function synthesize({ text, voiceKey, filePath, rate }) {
+	const clean = sanitize(text);
+	if (!clean) throw new Error("النص فارغ");
+
+	fs.mkdirSync(path.dirname(filePath), { recursive: true });
+
+	let lastError = null;
+	for (let attempt = 0; attempt < 3; attempt++) {
+		try {
+			return await generateEdge({ text: clean, voiceKey, filePath, rate });
+		}
+		catch (error) {
+			lastError = error;
+			await sleep(600 + attempt * 600);
+		}
+	}
+
+	console.log("[voice] Edge فشل → Google:", lastError ? lastError.message : "?");
+	try {
+		return await generateGoogle({ text: clean, filePath });
+	}
+	catch (error) {
+		throw new Error(`تعذّر توليد الصوت (${lastError ? lastError.message : "?"} / ${error.message})`);
+	}
+}
+
+function cleanup(filePath, delay = 20000) {
+	setTimeout(() => {
+		try { fs.unlinkSync(filePath); }
+		catch (error) { /* تجاهل */ }
+	}, delay);
+}
+
+function voiceInfo(voiceKey) {
+	return VOICES[voiceKey] || VOICES[DEFAULT_VOICE];
+}
+
+function isValidVoice(voiceKey) {
+	return Object.prototype.hasOwnProperty.call(VOICES, String(voiceKey));
+}
+
+module.exports = {
+	VOICES,
+	DEFAULT_VOICE,
+	voiceInfo,
+	isValidVoice,
+	synthesize,
+	cleanup,
+	sanitize,
+	toLatinDigits
+};
