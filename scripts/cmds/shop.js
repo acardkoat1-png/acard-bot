@@ -1,581 +1,529 @@
 /**
- * /shop — متجر بالصور مع ردّ متسلسل
+ * /shop — متجر بالصور مع ردّ متسلسل (أصوات + حِزم صوتية)
  * مسار الملف: scripts/cmds/shop.js
- * بيانات: func/voiceshop.js — أصوات: func/voice.js
+ * البيانات: func/voiceshop.js — الأصوات: func/voice.js — الرصيد: func/wallet.js
  */
-
-const fs = require("fs-extra");
+const fs = require("fs");
 const path = require("path");
 const axios = require("axios");
-const { createCanvas, loadImage } = require("canvas");
-const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
 const voice = require("../../func/voice.js");
 const voiceShop = require("../../func/voiceshop.js");
-
-module.exports.config = {
-	name: "shop",
-	aliases: ["متجر", "store", "shop2"],
-	version: "5.0",
-	author: "Acard",
-	countDown: 3,
-	role: 0,
-	category: "economy",
-	shortDescription: "المتجر بالصور: أصوات، حِزَم، كتم، درع",
-	guide: {
-		ar: "{pn} — افتح المتجر (بالردّ المتسلسل)\n" +
-			"{pn} voice — صوتك الحالي\n" +
-			"{pn} packs — الحِزَم الصوتية"
-	}
-};
+const wallet = require("../../func/wallet.js");
+const blacklist = require("../../func/blacklist.js");
 
 const AVATAR_TOKEN = "6628568379%7Cc1e620fa708a1d5696fb991c1bde5662";
-const DURATION_MS = 24 * 3600 * 1000;
+const TTL = 15 * 60 * 1000;
+const GAP_MS = Number(process.env.PACK_GAP_MS) || 10000;
 const CACHE_DIR = path.join(__dirname, "cache");
-
-const COLORS = { gold: "#f5c542", cyan: "#4fc3f7", green: "#7ee0a1", pink: "#ff7eb6", orange: "#ff8a65" };
+const C = { gold: "#f5c542", cyan: "#4fc3f7", green: "#7ee0a1", pink: "#ff7eb6", orange: "#ff8a65", violet: "#b39ddb" };
+const W = 880;
 
 /* ————————————————— أدوات الرسم ————————————————— */
+function canvasLib() { return require("canvas"); }
 
-function roundRect(ctx, x, y, w, h, r) {
-	ctx.beginPath();
-	ctx.moveTo(x + r, y);
-	ctx.lineTo(x + w - r, y);
-	ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-	ctx.lineTo(x + w, y + h - r);
-	ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-	ctx.lineTo(x + r, y + h);
-	ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-	ctx.lineTo(x, y + r);
-	ctx.quadraticCurveTo(x, y, x + r, y);
-	ctx.closePath();
-}
-
-async function loadAvatar(userID) {
+async function loadAvatar(uid) {
 	try {
-		const url = `https://graph.facebook.com/${userID}/picture?height=200&width=200&access_token=${AVATAR_TOKEN}`;
-		const response = await axios.get(url, { responseType: "arraybuffer", timeout: 12000 });
-		return await loadImage(Buffer.from(response.data));
+		const url = `https://graph.facebook.com/${uid}/picture?height=200&width=200&access_token=${AVATAR_TOKEN}`;
+		const res = await axios.get(url, { responseType: "arraybuffer", timeout: 6000 });
+		return await canvasLib().loadImage(Buffer.from(res.data));
 	}
-	catch (error) {
-		return null;
-	}
+	catch (error) { return null; }
 }
 
-function drawBackground(ctx, width, height) {
-	const gradient = ctx.createLinearGradient(0, 0, width, height);
-	gradient.addColorStop(0, "#070b14");
-	gradient.addColorStop(1, "#111d34");
-	ctx.fillStyle = gradient;
-	ctx.fillRect(0, 0, width, height);
-	ctx.fillStyle = "rgba(245,197,66,0.08)";
-	ctx.beginPath();
-	ctx.arc(width - 70, 60, 170, 0, Math.PI * 2);
-	ctx.fill();
+function fmtLocal(ts) {
+	const parts = new Intl.DateTimeFormat("en-GB", {
+		timeZone: "Africa/Casablanca", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+	}).formatToParts(new Date(ts));
+	const g = (t) => (parts.find(p => p.type === t) || {}).value || "";
+	return `${g("day")} ${g("month")}, ${g("hour")}:${g("minute")}`;
+}
+
+function drawBg(ctx, H) {
+	const g = ctx.createLinearGradient(0, 0, W, H);
+	g.addColorStop(0, "#070b14");
+	g.addColorStop(1, "#13203a");
+	ctx.fillStyle = g;
+	ctx.fillRect(0, 0, W, H);
+	ctx.fillStyle = "rgba(245,197,66,0.07)";
+	ctx.beginPath(); ctx.arc(W - 70, 70, 180, 0, Math.PI * 2); ctx.fill();
 	ctx.fillStyle = "rgba(79,195,247,0.06)";
-	ctx.beginPath();
-	ctx.arc(50, height - 50, 150, 0, Math.PI * 2);
-	ctx.fill();
+	ctx.beginPath(); ctx.arc(50, H - 60, 160, 0, Math.PI * 2); ctx.fill();
 }
 
-function drawUserBar(ctx, width, { name, money, avatar }) {
-	ctx.fillStyle = "rgba(255,255,255,0.05)";
-	roundRect(ctx, 24, 20, width - 48, 66, 18);
-	ctx.fill();
+function drawUserBar(ctx, p) {
+	ctx.fillStyle = "rgba(255,255,255,0.06)";
+	ui.roundRect(ctx, 24, 20, W - 48, 78, 20); ctx.fill();
 
-	const size = 44;
-	const ax = 40;
-	const ay = 31;
+	const size = 54, ax = 40, ay = 32;
 	ctx.save();
-	ctx.beginPath();
-	ctx.arc(ax + size / 2, ay + size / 2, size / 2, 0, Math.PI * 2);
-	ctx.closePath();
-	ctx.clip();
-	if (avatar) ctx.drawImage(avatar, ax, ay, size, size);
+	ctx.beginPath(); ctx.arc(ax + size / 2, ay + size / 2, size / 2, 0, Math.PI * 2); ctx.closePath(); ctx.clip();
+	if (p.avatar) ctx.drawImage(p.avatar, ax, ay, size, size);
 	else {
-		ctx.fillStyle = "#1b2a45";
-		ctx.fillRect(ax, ay, size, size);
-		ctx.fillStyle = "#ffffff";
-		ctx.font = "bold 18px Arial";
-		ctx.textAlign = "center";
-		ctx.textBaseline = "middle";
-		ctx.fillText("U", ax + size / 2, ay + size / 2);
-		ctx.textBaseline = "alphabetic";
+		ctx.fillStyle = "#1b2a45"; ctx.fillRect(ax, ay, size, size);
+		ctx.fillStyle = "#fff"; ctx.font = `bold 24px ${ui.FONT}`; ctx.textAlign = "center";
+		ctx.fillText(Array.from(String(p.name || "?"))[0].toUpperCase(), ax + size / 2, ay + size / 2 + 9);
 	}
 	ctx.restore();
-
-	ctx.beginPath();
-	ctx.arc(ax + size / 2, ay + size / 2, size / 2 + 1.5, 0, Math.PI * 2);
-	ctx.strokeStyle = COLORS.gold;
-	ctx.lineWidth = 2;
-	ctx.stroke();
+	ctx.beginPath(); ctx.arc(ax + size / 2, ay + size / 2, size / 2 + 2, 0, Math.PI * 2);
+	ctx.strokeStyle = C.gold; ctx.lineWidth = 2.5; ctx.stroke();
 
 	ctx.textAlign = "left";
-	ctx.fillStyle = "#ffffff";
-	ctx.font = "bold 19px Arial";
-	ctx.fillText(String(name || "User").slice(0, 16), ax + size + 14, 58);
+	ctx.fillStyle = "#fff"; ctx.font = `bold 22px ${ui.FONT}`;
+	ctx.fillText(ui.fit(ctx, p.name || "User", 330), ax + size + 16, 54);
+	ctx.fillStyle = "rgba(255,255,255,0.50)"; ctx.font = `15px ${ui.FONT}`;
+	ctx.fillText(ui.fit(ctx, p.subtitle || "", 360), ax + size + 16, 80);
 
 	ctx.textAlign = "right";
-	ctx.fillStyle = "rgba(255,255,255,0.45)";
-	ctx.font = "bold 11px Arial";
-	ctx.fillText("BALANCE", width - 42, 42);
-	ctx.fillStyle = COLORS.gold;
-	ctx.font = "bold 25px Arial";
-	ctx.fillText("$" + eco.fmt(money), width - 42, 70);
+	ctx.fillStyle = "rgba(255,255,255,0.45)"; ctx.font = `bold 13px ${ui.FONT}`;
+	ctx.fillText("BALANCE", W - 46, 46);
+	ctx.fillStyle = C.gold; ctx.font = `bold 30px ${ui.FONT}`;
+	ctx.fillText("$" + wallet.fmt(p.money), W - 46, 80);
 }
 
-function drawRow(ctx, x, y, w, h, item) {
-	const active = item.active;
-	const accent = item.accent || COLORS.cyan;
-
-	ctx.fillStyle = active ? "rgba(126,224,161,0.10)" : "rgba(255,255,255,0.05)";
-	roundRect(ctx, x, y, w, h, 14);
-	ctx.fill();
-	if (active) {
-		ctx.strokeStyle = COLORS.green;
-		ctx.lineWidth = 2;
-		roundRect(ctx, x, y, w, h, 14);
-		ctx.stroke();
-	}
-
-	ctx.fillStyle = accent;
-	roundRect(ctx, x + 1, y + 8, 4, h - 16, 2);
-	ctx.fill();
-
-	ctx.fillStyle = "rgba(255,255,255,0.10)";
-	roundRect(ctx, x + 18, y + (h - 32) / 2, 32, 32, 9);
-	ctx.fill();
+function drawHeader(ctx, title, sub, y) {
 	ctx.textAlign = "center";
-	ctx.fillStyle = accent;
-	ctx.font = "bold 16px Arial";
-	ctx.fillText(String(item.number), x + 34, y + h / 2 + 6);
+	ctx.fillStyle = "#fff"; ctx.font = `bold 32px ${ui.FONT}`;
+	ctx.fillText(title, W / 2, y);
+	ctx.fillStyle = "rgba(255,255,255,0.45)"; ctx.font = `15px ${ui.FONT}`;
+	ctx.fillText(sub, W / 2, y + 26);
+}
 
+
+/* ————————————————— أيقونات متجهية (لا تعتمد على خطوط الإيموجي) ————————————————— */
+const ICONS = { default: "mic", shakir: "smile", alpha: "shield", laith: "flame", shy: "flower", salma: "sparkle", mouna: "moon", velvet: "crown", voices: "mic", packs: "headphones", laugh: "smile" };
+
+function drawIcon(ctx, name, cx, cy, color) {
+	ctx.save();
+	ctx.fillStyle = color; ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.lineJoin = "round";
+	const poly = (pts) => { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(cx + x, cy + y) : ctx.moveTo(cx + x, cy + y))); ctx.closePath(); ctx.fill(); };
+	if (name === "mic") {
+		ui.roundRect(ctx, cx - 7, cy - 17, 14, 22, 7); ctx.fill();
+		ctx.beginPath(); ctx.arc(cx, cy + 1, 12, 0.05 * Math.PI, 0.95 * Math.PI); ctx.stroke();
+		ctx.beginPath(); ctx.moveTo(cx, cy + 13); ctx.lineTo(cx, cy + 19); ctx.moveTo(cx - 7, cy + 19); ctx.lineTo(cx + 7, cy + 19); ctx.stroke();
+	}
+	else if (name === "smile") {
+		ctx.beginPath(); ctx.arc(cx, cy, 16, 0, Math.PI * 2); ctx.stroke();
+		ctx.beginPath(); ctx.arc(cx - 6, cy - 4, 2.4, 0, Math.PI * 2); ctx.arc(cx + 6, cy - 4, 2.4, 0, Math.PI * 2); ctx.fill();
+		ctx.beginPath(); ctx.arc(cx, cy + 1, 9, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+	}
+	else if (name === "shield") {
+		ctx.beginPath(); ctx.moveTo(cx, cy - 18); ctx.lineTo(cx + 15, cy - 11); ctx.lineTo(cx + 15, cy + 2);
+		ctx.quadraticCurveTo(cx + 15, cy + 14, cx, cy + 20); ctx.quadraticCurveTo(cx - 15, cy + 14, cx - 15, cy + 2);
+		ctx.lineTo(cx - 15, cy - 11); ctx.closePath(); ctx.fill();
+		ctx.strokeStyle = "rgba(0,0,0,0.35)"; ctx.lineWidth = 3;
+		ctx.beginPath(); ctx.moveTo(cx + 3, cy - 9); ctx.lineTo(cx - 5, cy + 2); ctx.lineTo(cx + 2, cy + 2); ctx.lineTo(cx - 3, cy + 12); ctx.stroke();
+	}
+	else if (name === "flame") {
+		ctx.beginPath(); ctx.moveTo(cx, cy - 20);
+		ctx.bezierCurveTo(cx + 4, cy - 10, cx + 16, cy - 4, cx + 14, cy + 8);
+		ctx.bezierCurveTo(cx + 12, cy + 18, cx - 12, cy + 18, cx - 14, cy + 8);
+		ctx.bezierCurveTo(cx - 15, cy, cx - 8, cy - 2, cx - 5, cy - 10);
+		ctx.bezierCurveTo(cx - 3, cy - 14, cx - 2, cy - 17, cx, cy - 20); ctx.fill();
+	}
+	else if (name === "flower") {
+		for (let i = 0; i < 5; i++) {
+			const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
+			ctx.beginPath(); ctx.arc(cx + Math.cos(a) * 10, cy + Math.sin(a) * 10, 7, 0, Math.PI * 2); ctx.fill();
+		}
+		ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.beginPath(); ctx.arc(cx, cy, 4.5, 0, Math.PI * 2); ctx.fill();
+	}
+	else if (name === "sparkle") {
+		poly([[0, -19], [4, -4], [19, 0], [4, 4], [0, 19], [-4, 4], [-19, 0], [-4, -4]]);
+	}
+	else if (name === "moon") {
+		ctx.beginPath(); ctx.arc(cx, cy, 16, 0, Math.PI * 2); ctx.clip();
+		ctx.beginPath(); ctx.rect(cx - 20, cy - 20, 40, 40); ctx.arc(cx + 8, cy - 3, 13, 0, Math.PI * 2); ctx.fill("evenodd");
+	}
+	else if (name === "crown") {
+		poly([[-17, 12], [-17, -9], [-8, 1], [0, -15], [8, 1], [17, -9], [17, 12]]);
+		ctx.fillStyle = "rgba(0,0,0,0.30)"; ctx.fillRect(cx - 17, cy + 6, 34, 3);
+	}
+	else if (name === "headphones") {
+		ctx.lineWidth = 4;
+		ctx.beginPath(); ctx.arc(cx, cy + 2, 14, Math.PI, 0); ctx.stroke();
+		ui.roundRect(ctx, cx - 19, cy + 1, 9, 16, 3); ctx.fill();
+		ui.roundRect(ctx, cx + 10, cy + 1, 9, 16, 3); ctx.fill();
+	}
+	ctx.restore();
+}
+
+function drawRow(ctx, y, h, r) {
+	const x = 30, w = W - 60;
+	ctx.fillStyle = r.active ? "rgba(126,224,161,0.10)" : "rgba(255,255,255,0.055)";
+	ui.roundRect(ctx, x, y, w, h, 16); ctx.fill();
+	if (r.active) { ctx.strokeStyle = C.green; ctx.lineWidth = 2; ui.roundRect(ctx, x, y, w, h, 16); ctx.stroke(); }
+	ctx.fillStyle = r.accent;
+	ui.roundRect(ctx, x + 1, y + 10, 5, h - 20, 2.5); ctx.fill();
+
+	// رقم
+	ctx.fillStyle = "rgba(255,255,255,0.10)";
+	ui.roundRect(ctx, x + 20, y + (h - 36) / 2, 36, 36, 10); ctx.fill();
+	ctx.textAlign = "center"; ctx.fillStyle = r.accent; ctx.font = `bold 19px ${ui.FONT}`;
+	ctx.fillText(String(r.num), x + 38, y + h / 2 + 7);
+
+	// أيقونة
+	ctx.fillStyle = "rgba(255,255,255,0.07)";
+	ctx.beginPath(); ctx.arc(x + 98, y + h / 2, 27, 0, Math.PI * 2); ctx.fill();
+	drawIcon(ctx, r.icon, x + 98, y + h / 2, r.accent);
+
+	// النص
 	ctx.textAlign = "left";
-	ctx.fillStyle = "#ffffff";
-	ctx.font = "bold 18px Arial";
-	ctx.fillText(String(item.title).slice(0, 22), x + 64, y + h / 2 - 2);
+	ctx.fillStyle = "#fff"; ctx.font = `bold 21px ${ui.FONT}`;
+	ctx.fillText(ui.fit(ctx, r.title, 360), x + 144, y + h / 2 - 2);
+	ctx.fillStyle = "rgba(255,255,255,0.55)"; ctx.font = `15px ${ui.FONT}`;
+	ctx.fillText(ui.fit(ctx, r.subtitle || "", 400), x + 144, y + h / 2 + 22);
 
-	ctx.fillStyle = "rgba(255,255,255,0.45)";
-	ctx.font = "12px Arial";
-	ctx.fillText(String(item.subtitle || "").slice(0, 34), x + 64, y + h / 2 + 18);
-
+	// الوسم
 	ctx.textAlign = "right";
-	if (item.tagText) {
-		ctx.fillStyle = item.tagColor || COLORS.green;
-		ctx.font = "bold 14px Arial";
-		ctx.fillText(item.tagText, x + w - 20, y + h / 2 + 6);
+	if (r.tag) {
+		ctx.fillStyle = r.tagColor || C.gold; ctx.font = `bold 22px ${ui.FONT}`;
+		ctx.fillText(r.tag, x + w - 24, y + h / 2 + (r.tagSub ? -2 : 8));
+	}
+	if (r.tagSub) {
+		ctx.fillStyle = "rgba(255,255,255,0.45)"; ctx.font = `13px ${ui.FONT}`;
+		ctx.fillText(r.tagSub, x + w - 24, y + h / 2 + 20);
 	}
 }
 
-/**
- * يعكس نصاً عربياً للرسم على الcanvas (لأن canvas يرسم من اليسار لليمين)
- * - يقسم الكلام إلى كلمات ويعكس ترتيبها
- * - يعكس كل حرف ليظهر متصلاً صحيحاً
- * - يقلب التشكيل القصير
- */
-function mirrorArabic(text) {
-	const mirrored = "()[]{}<>";
-	const value = String(text || "");
-	let out = "";
-	for (let i = value.length - 1; i >= 0; i--) {
-		const ch = value[i];
-		if (mirrored.includes(ch)) out += mirrored[mirrored.length - 1 - mirrored.indexOf(ch)];
-		else out += ch;
-	}
-	return out;
+function drawFooter(ctx, H, text) {
+	ctx.textAlign = "center";
+	ctx.fillStyle = "rgba(255,255,255,0.30)"; ctx.font = `14px ${ui.FONT}`;
+	ctx.fillText(text, W / 2, H - 24);
 }
 
-function drawText(ctx, text, x, y) {
-	ctx.fillText(mirrorArabic(text), x, y);
+function newCanvas(H) {
+	const canvas = canvasLib().createCanvas(W, H);
+	const ctx = canvas.getContext("2d");
+	drawBg(ctx, H);
+	return { canvas, ctx };
 }
-function makeBuffer(canvas) {
+
+function voiceStatus(uid) {
+	const exp = voiceShop.voiceExpiry(uid);
+	if (!exp) return "الصوت: الافتراضي";
+	return `الصوت: ${voice.voiceInfo(voiceShop.activeVoice(uid)).label} · باقي ${ui.fmtDuration(exp - Date.now())}`;
+}
+
+/* ————————————————— الشاشات ————————————————— */
+async function renderMain(p) {
+	const rows = voiceShop.SHOP_ITEMS;
+	const H = 150 + rows.length * 96 + 205;
+	const { canvas, ctx } = newCanvas(H);
+	drawUserBar(ctx, { ...p, subtitle: voiceStatus(p.uid) });
+	drawHeader(ctx, "SHOP", "ردّ على هذه الصورة برقم القسم", 148);
+	const accents = [C.cyan, C.pink];
+	rows.forEach((it, i) => drawRow(ctx, 190 + i * 96, 84, { num: it.id, icon: ICONS[it.key], emoji: it.emoji, title: it.name, subtitle: it.desc, accent: accents[i % 2] }));
+
+	const y = 190 + rows.length * 96 + 6;
+	ctx.fillStyle = "rgba(255,255,255,0.05)"; ui.roundRect(ctx, 30, y, W - 60, 92, 16); ctx.fill();
+	ctx.textAlign = "left"; ctx.fillStyle = "rgba(255,255,255,0.45)"; ctx.font = `bold 13px ${ui.FONT}`;
+	ctx.fillText("YOUR STATUS", 54, y + 28);
+	ctx.fillStyle = "#fff"; ctx.font = `17px ${ui.FONT}`;
+	const exp = voiceShop.voiceExpiry(p.uid);
+	ctx.fillText(exp ? `صوتك الحالي: ${voice.voiceInfo(voiceShop.activeVoice(p.uid)).label}` : "صوتك الحالي: الافتراضي", 54, y + 58);
+	ctx.textAlign = "right"; ctx.fillStyle = exp ? C.green : C.cyan; ctx.font = `bold 17px ${ui.FONT}`;
+	ctx.fillText(exp ? ui.rtl(`ينتهي بعد ${ui.fmtDuration(exp - Date.now())}`) : "مجاني", W - 54, y + 58);
+	ctx.fillStyle = "rgba(255,255,255,0.40)"; ctx.font = `14px ${ui.FONT}`;
+	ctx.fillText("كل ما تشتريه يدوم 24 ساعة ثم يعود الصوت الافتراضي", W - 54, y + 80);
+	drawFooter(ctx, H, "Acard Bot  •  للإغلاق ردّ بـ: خروج");
 	return canvas.toBuffer("image/png");
 }
 
-async function renderMain({ name, money, userID }) {
-	const width = 880;
-	const items = voiceShop.SHOP_ITEMS;
-	const height = 180 + items.length * 84 + 50;
-	const canvas = createCanvas(width, height);
-	const ctx = canvas.getContext("2d");
-	drawBackground(ctx, width, height);
-	drawUserBar(ctx, width, { name, money, avatar: await loadAvatar(userID) });
-
-	ctx.textAlign = "center";
-	ctx.fillStyle = "#ffffff";
-	ctx.font = "bold 28px Arial";
-	ctx.fillText("SHOP", width / 2, 128);
-	ctx.fillStyle = "rgba(255,255,255,0.40)";
-	ctx.font = "13px Arial";
-	ctx.fillText("choose a number - reply to this image", width / 2, 152);
-
-	const accents = [COLORS.cyan, COLORS.pink, COLORS.orange, COLORS.green];
-	items.forEach((item, index) => {
-		drawRow(ctx, 30, 172 + index * 84, width - 60, 72, {
-			number: item.id,
-			title: item.name, name: item.name, emoji: item.emoji,
-			subtitle: item.desc,
-			accent: accents[index % accents.length],
-			active: false
+async function renderVoices(p) {
+	const rows = voiceShop.VOICE_ITEMS;
+	const H = 190 + rows.length * 90 + 60;
+	const { canvas, ctx } = newCanvas(H);
+	drawUserBar(ctx, { ...p, subtitle: voiceStatus(p.uid) });
+	drawHeader(ctx, "VOICES", "ردّ برقم الصوت — الشراء لمدة 24 ساعة", 148);
+	const current = voiceShop.activeVoice(p.uid);
+	const hasPaid = !!voiceShop.voiceExpiry(p.uid);
+	rows.forEach((it, i) => {
+		const isCurrent = it.voice === current && (it.price > 0 ? hasPaid : !hasPaid);
+		let tag = "$" + wallet.fmt(it.price), tagColor = C.gold, tagSub = "24h";
+		if (it.price === 0) { tag = isCurrent ? "USING" : "FREE"; tagColor = C.cyan; tagSub = ""; }
+		else if (isCurrent) { tag = "ACTIVE"; tagColor = C.green; tagSub = ui.rtl(`باقي ${ui.fmtDuration(voiceShop.voiceExpiry(p.uid) - Date.now())}`); }
+		drawRow(ctx, 190 + i * 90, 80, {
+			num: it.id, icon: ICONS[it.key], emoji: it.emoji, title: it.name, subtitle: it.desc,
+			accent: isCurrent ? C.green : [C.cyan, C.pink, C.orange, C.violet][i % 4],
+			active: isCurrent, tag, tagColor, tagSub
 		});
 	});
-
-	ctx.textAlign = "left";
-	ctx.fillStyle = "rgba(255,255,255,0.28)";
-	ctx.font = "12px Arial";
-	ctx.fillText("all items last 24h", 30, height - 26);
-
-	return makeBuffer(canvas);
+	drawFooter(ctx, H, "الصوت المجاني يرجعك للافتراضي  •  للإغلاق: خروج");
+	return canvas.toBuffer("image/png");
 }
 
-async function renderVoices({ name, money, userID }) {
-	const width = 880;
-	const items = voiceShop.VOICE_ITEMS;
-	const height = 180 + items.length * 76 + 50;
-	const canvas = createCanvas(width, height);
-	const ctx = canvas.getContext("2d");
-	drawBackground(ctx, width, height);
-	drawUserBar(ctx, width, { name, money, avatar: await loadAvatar(userID) });
-
-	const current = voiceShop.activeVoice(userID);
-
-	ctx.textAlign = "center";
-	ctx.fillStyle = "#ffffff";
-	ctx.font = "bold 27px Arial";
-	ctx.fillText("VOICES", width / 2, 128);
-	ctx.fillStyle = "rgba(255,255,255,0.40)";
-	ctx.font = "13px Arial";
-	ctx.fillText("choose a voice - every purchase lasts 24h", width / 2, 152);
-
-	items.forEach((item, index) => {
-		const isCurrent = item.voice === current;
-		let tagText = "";
-		let tagColor = COLORS.gold;
-		if (item.price === 0) {
-			tagText = isCurrent ? "✓ USING" : "FREE";
-			tagColor = COLORS.cyan;
-		}
-		else if (isCurrent) {
-			tagText = "✓ ACTIVE";
-			tagColor = COLORS.green;
-		}
-		else {
-			tagText = "$" + eco.fmt(item.price);
-		}
-
-		drawRow(ctx, 30, 172 + index * 76, width - 60, 66, {
-			number: item.id,
-			title: item.name, name: item.name, emoji: item.emoji,
-			subtitle: item.desc,
-			accent: isCurrent ? COLORS.green : COLORS.cyan,
-			active: isCurrent,
-			tagText,
-			tagColor
-		});
-	});
-
-	return makeBuffer(canvas);
+async function renderPacks(p) {
+	const rows = voiceShop.PACK_ITEMS;
+	const H = 190 + rows.length * 96 + 130;
+	const { canvas, ctx } = newCanvas(H);
+	drawUserBar(ctx, { ...p, subtitle: voiceStatus(p.uid) });
+	drawHeader(ctx, "SOUND PACKS", "ردّ برقم الحزمة", 148);
+	rows.forEach((it, i) => drawRow(ctx, 190 + i * 96, 84, { num: it.id, icon: ICONS[it.key], emoji: it.emoji, title: it.name, subtitle: it.desc, accent: C.pink, tag: "$" + wallet.fmt(it.price), tagColor: C.gold, tagSub: "24h" }));
+	const y = 190 + rows.length * 96 + 4;
+	ctx.fillStyle = "rgba(255,255,255,0.05)"; ui.roundRect(ctx, 30, y, W - 60, 86, 16); ctx.fill();
+	ctx.textAlign = "right"; ctx.fillStyle = "rgba(255,255,255,0.75)"; ctx.font = `16px ${ui.FONT}`;
+	ctx.fillText("يرسل البوت كل المقاطع بترتيب عشوائي", W - 54, y + 34);
+	ctx.fillText(ui.rtl("بينها 10 ثوانٍ، وبصوتك الحالي"), W - 54, y + 60);
+	drawFooter(ctx, H, "للإيقاف في أي وقت اكتب: وقف");
+	return canvas.toBuffer("image/png");
 }
 
-async function renderPacks({ name, money, userID }) {
-	const width = 880;
-	const items = voiceShop.PACK_ITEMS;
-	const height = 180 + items.length * 92 + 90;
-	const canvas = createCanvas(width, height);
-	const ctx = canvas.getContext("2d");
-	drawBackground(ctx, width, height);
-	drawUserBar(ctx, width, { name, money, avatar: await loadAvatar(userID) });
-
-	ctx.textAlign = "center";
-	ctx.fillStyle = "#ffffff";
-	ctx.font = "bold 27px Arial";
-	ctx.fillText("SOUND PACKS", width / 2, 128);
-	ctx.fillStyle = COLORS.pink;
-	ctx.font = "13px Arial";
-	ctx.fillText("10 clips - 10s apart - your current voice", width / 2, 152);
-
-	items.forEach((item, index) => {
-		drawRow(ctx, 30, 172 + index * 92, width - 60, 80, {
-			number: item.id,
-			title: item.name, name: item.name, emoji: item.emoji,
-			subtitle: item.desc,
-			accent: COLORS.pink,
-			active: false,
-			tagText: "$" + eco.fmt(item.price),
-			tagColor: COLORS.gold
-		});
-	});
-
-	ctx.textAlign = "center";
-	ctx.fillStyle = "rgba(255,255,255,0.32)";
-	ctx.font = "12px Arial";
-	ctx.fillText("send (stop) to abort anytime", width / 2, height - 34);
-
-	return makeBuffer(canvas);
-}
-
-async function renderReceipt({ name, money, before, item, until, userID, isVoice }) {
-	const width = 860;
-	const height = 430;
-	const canvas = createCanvas(width, height);
-	const ctx = canvas.getContext("2d");
-	drawBackground(ctx, width, height);
-	drawUserBar(ctx, width, { name, money, avatar: await loadAvatar(userID) });
-
-	ctx.textAlign = "center";
-	ctx.fillStyle = COLORS.green;
-	ctx.font = "bold 14px Arial";
-	ctx.fillText("PURCHASE COMPLETE", width / 2, 132);
-
-	ctx.fillStyle = "#ffffff";
-	ctx.font = "bold 26px Arial";
-	ctx.fillText(item.name, width / 2, 168);
-
+async function renderReceipt(p) {
 	const rows = [
-		["PRICE", "-$" + eco.fmt(item.price), COLORS.gold],
-		["BEFORE", "$" + eco.fmt(before), "#ffffff"],
-		["AFTER", "$" + eco.fmt(money), COLORS.green],
-		[isVoice ? "VOICE" : "DURATION", isVoice ? voice.voiceInfo(item.voice).label : "24h", COLORS.cyan],
-		["EXPIRES", new Date(until).toISOString().replace("T", " ").slice(0, 16) + " UTC", "rgba(255,255,255,0.7)"]
+		["PRODUCT", p.kind === "voice" ? `Voice · ${voice.voiceInfo(p.item.voice).label}` : "Sound Pack", "#fff"],
+		["PRICE", "-$" + wallet.fmt(p.item.price), C.gold],
+		["BEFORE", "$" + wallet.fmt(p.before), "#fff"],
+		["AFTER", "$" + wallet.fmt(p.after), C.green],
+		["VALID FOR", "24 hours", C.cyan],
+		["EXPIRES", fmtLocal(p.until) + "  (Morocco)", "rgba(255,255,255,0.8)"],
+		["SPENT IN SHOP", "$" + wallet.fmt(p.item.price), "rgba(255,255,255,0.8)"]
 	];
+	const top = 300;
+	const H = top + rows.length * 42 + 70;
+	const { canvas, ctx } = newCanvas(H);
+	drawUserBar(ctx, { ...p, subtitle: voiceStatus(p.uid) });
 
-	rows.forEach((row, index) => {
-		const y = 196 + index * 36;
-		ctx.fillStyle = "rgba(255,255,255,0.06)";
-		roundRect(ctx, 60, y, width - 120, 30, 8);
-		ctx.fill();
+	ctx.fillStyle = "rgba(126,224,161,0.12)";
+	ctx.beginPath(); ctx.arc(W / 2, 166, 40, 0, Math.PI * 2); ctx.fill();
+	ctx.strokeStyle = C.green; ctx.lineWidth = 2.5; ctx.stroke();
+	drawIcon(ctx, ICONS[p.item.key] || "sparkle", W / 2, 166, C.green);
 
-		ctx.textAlign = "left";
-		ctx.fillStyle = "rgba(255,255,255,0.5)";
-		ctx.font = "bold 12px Arial";
-		ctx.fillText(row[0], 76, y + 20);
+	ctx.textAlign = "center"; ctx.fillStyle = C.green; ctx.font = `bold 15px ${ui.FONT}`;
+	ctx.fillText("PURCHASE COMPLETE", W / 2, 232);
+	ctx.fillStyle = "#fff"; ctx.font = `bold 34px ${ui.FONT}`;
+	ctx.fillText(p.item.name, W / 2, 274);
 
-		ctx.textAlign = "right";
-		ctx.fillStyle = row[2];
-		ctx.font = "bold 15px Arial";
-		ctx.fillText(row[1], width - 76, y + 20);
+	rows.forEach((r, i) => {
+		const y = top + i * 42;
+		ctx.fillStyle = "rgba(255,255,255,0.06)"; ui.roundRect(ctx, 60, y, W - 120, 34, 10); ctx.fill();
+		ctx.textAlign = "left"; ctx.fillStyle = "rgba(255,255,255,0.5)"; ctx.font = `bold 14px ${ui.FONT}`;
+		ctx.fillText(r[0], 80, y + 23);
+		ctx.textAlign = "right"; ctx.fillStyle = r[2]; ctx.font = `bold 17px ${ui.FONT}`;
+		ctx.fillText(r[1], W - 80, y + 23);
 	});
-
-	ctx.textAlign = "center";
-	ctx.fillStyle = "rgba(255,255,255,0.28)";
-	ctx.font = "12px Arial";
-	ctx.fillText("Acard Bot • Shop", width / 2, height - 28);
-
-	return makeBuffer(canvas);
+	drawFooter(ctx, H, "Acard Bot  •  Shop");
+	return canvas.toBuffer("image/png");
 }
 
-/* ————————————————— الإرسال ————————————————— */
+/* ————————————————— مساعدات ————————————————— */
+async function getPlayer(usersData, uid) {
+	const u = await usersData.get(uid);
+	return { uid: String(uid), name: (u && u.name) || "عضو", money: await wallet.balance(usersData, uid), avatar: await loadAvatar(uid) };
+}
 
-async function sendImage(api, threadID, buffer, caption) {
-	await fs.ensureDir(CACHE_DIR);
-	const filePath = path.join(CACHE_DIR, `shop_${Date.now()}_${Math.floor(Math.random() * 10000)}.png`);
-	await fs.writeFile(filePath, buffer);
+function listen(info, author, state) {
+	if (!info || !info.messageID) return;
+	global.GoatBot.onReply.set(info.messageID, { commandName: "shop", messageID: info.messageID, author: String(author), state, expires: Date.now() + TTL });
+}
 
+function sendAsync(api, form, threadID, replyTo) {
 	return new Promise((resolve) => {
-		api.sendMessage({ body: caption, attachment: fs.createReadStream(filePath) }, threadID, (err, info) => {
-			setTimeout(() => { fs.remove(filePath).catch(() => {}); }, 20000);
-			resolve(err ? null : info);
-		});
+		try { api.sendMessage(form, threadID, (err, info) => resolve(err ? null : info), replyTo); }
+		catch (error) { resolve(null); }
 	});
 }
 
-function listen(info, author, state, threadID) {
-	global.GoatBot.onReply.set(info.messageID, {
-		commandName: "shop",
-		messageID: info.messageID,
-		author,
-		state,
-		threadID
-	});
+async function showScreen(message, render, caption, author, state, usersData) {
+	const player = await getPlayer(usersData, author);
+	try {
+		const info = await ui.sendImageInfo(message, await render(player), caption);
+		listen(info, author, state);
+	}
+	catch (error) {
+		console.log("[shop] فشل رسم الصورة:", error.message);
+		const info = await ui.replyInfo(message, textFallback(state, player));
+		listen(info, author, state);
+	}
 }
 
-async function getPlayer(usersData, userID) {
-	const user = await usersData.get(userID);
-	const data = (user && user.data) || {};
-	return {
-		name: (user && user.name) || "عضو",
-		money: eco.toMoney(data.money)
-	};
-}
-
-async function openMain(api, threadID, senderID, usersData) {
-	const player = await getPlayer(usersData, senderID);
-	const buffer = await renderMain({ ...player, userID: senderID });
-	const info = await sendImage(api, threadID, buffer, "🛒 **SHOP**\n━━━━━━━━━━━━\n💰 رصيدك: **" + eco.fmt(player.money) + "$**\n📩 ردّ برقم المنتج");
-	if (info) listen(info, senderID, "main", threadID);
-}
-
-async function openVoices(api, threadID, senderID, usersData) {
-	const player = await getPlayer(usersData, senderID);
-	const buffer = await renderVoices({ ...player, userID: senderID });
-	const info = await sendImage(api, threadID, buffer, "🎙️ اختر رقم الصوت");
-	if (info) listen(info, senderID, "voices", threadID);
-}
-
-async function openPacks(api, threadID, senderID, usersData) {
-	const player = await getPlayer(usersData, senderID);
-	const buffer = await renderPacks({ ...player, userID: senderID });
-	const info = await sendImage(api, threadID, buffer, "🎧 اختر رقم الحزمة");
-	if (info) listen(info, senderID, "packs", threadID);
+function textFallback(state, p) {
+	const head = `🛒 ${ui.bold("SHOP")}\n💰 رصيدك: ${wallet.fmt(p.money)}$\n━━━━━━━━━━━━\n`;
+	if (state === "voices") return head + voiceShop.VOICE_ITEMS.map(v => `${v.id}) ${v.emoji} ${v.name} — ${v.price ? wallet.fmt(v.price) + "$" : "مجاني"}\n   ${v.desc}`).join("\n") + "\n━━━━━━━━━━━━\n↩️ ردّ برقم الصوت";
+	if (state === "packs") return head + voiceShop.PACK_ITEMS.map(v => `${v.id}) ${v.emoji} ${v.name} — ${wallet.fmt(v.price)}$\n   ${v.desc}`).join("\n") + "\n━━━━━━━━━━━━\n↩️ ردّ برقم الحزمة";
+	return head + voiceShop.SHOP_ITEMS.map(v => `${v.id}) ${v.emoji} ${v.name} — ${v.desc}`).join("\n") + "\n━━━━━━━━━━━━\n↩️ ردّ برقم القسم";
 }
 
 /* ————————————————— الشراء ————————————————— */
+const buying = new Set();
 
-async function charge(usersData, userID, price) {
-	return eco.withWallet(usersData, userID, async (wallet) => {
-		const before = wallet.money;
-		if (before < price) return { error: "رصيدك غير كافٍ", balance: before };
-		wallet.add(-price);
-		wallet.stat("shopPurchases", price);
-		return { before, after: wallet.money };
-	});
+async function sendReceipt(message, args, caption) {
+	try { return await ui.sendImageInfo(message, await renderReceipt(args), caption); }
+	catch (error) {
+		console.log("[shop] فشل رسم الإيصال:", error.message);
+		return ui.replyInfo(message, `${caption}\n━━━━━━━━━━━━\nالسعر: -${wallet.fmt(args.item.price)}$\nقبل: ${wallet.fmt(args.before)}$\nبعد: ${wallet.fmt(args.after)}$\nينتهي: ${fmtLocal(args.until)}`);
+	}
 }
 
-async function buyVoice(api, threadID, senderID, usersData, item) {
-	const paid = await charge(usersData, senderID, item.price);
-	if (paid.error) return api.sendMessage(`❌ ${paid.error} — تحتاج **${eco.fmt(item.price)}$**`, threadID);
+async function buyVoice(message, uid, usersData, item) {
+	const current = voiceShop.activeVoice(uid);
+	const exp = voiceShop.voiceExpiry(uid);
 
-	const until = Date.now() + DURATION_MS;
-	voiceShop.setVoice(senderID, item.voice, until);
+	if (item.price === 0) {
+		voiceShop.setVoice(uid, "jamal", Date.now());
+		return message.reply(`✅ ${ui.bold("DEFAULT VOICE")}\nرجعت إلى الصوت الافتراضي (مجاني).`);
+	}
+	if (exp && current === item.voice) {
+		return message.reply(`ℹ️ ${voice.voiceInfo(item.voice).label} هو صوتك الحالي بالفعل.\nينتهي بعد ${ui.fmtDuration(exp - Date.now())}.`);
+	}
 
-	const player = await getPlayer(usersData, senderID);
-	const buffer = await renderReceipt({ ...player, before: paid.before, item, until, userID: senderID, isVoice: true });
-
-	await sendImage(api, threadID, buffer,
-		`🎙️ الصوت: **${voice.voiceInfo(item.voice).label}**\n💡 جرّبه: **/say مرحبا**`
-	);
+	const paid = await wallet.charge(usersData, uid, item.price);
+	if (paid.error) {
+		return message.reply(paid.balance !== undefined
+			? `❌ ${paid.error}.\nتحتاج ${wallet.fmt(item.price)}$ ورصيدك ${wallet.fmt(paid.balance)}$.`
+			: `❌ ${paid.error}`);
+	}
+	const until = Date.now() + voiceShop.DURATION_MS;
+	voiceShop.setVoice(uid, item.voice, until);
+	const player = await getPlayer(usersData, uid);
+	await sendReceipt(message, { ...player, before: paid.before, after: paid.after, item, until, kind: "voice" },
+		`🎙️ ${ui.bold("VOICE ACTIVATED")} · ${voice.voiceInfo(item.voice).label}\nجرّبه الآن: /say مرحبا`);
 }
 
-async function buyPack(api, threadID, senderID, usersData, item) {
-	const paid = await charge(usersData, senderID, item.price);
-	if (paid.error) return api.sendMessage(`❌ ${paid.error} — تحتاج **${eco.fmt(item.price)}$**`, threadID);
+/* ————————————————— تشغيل الحزمة الصوتية ————————————————— */
+const runs = new Map(); // "tid:uid" -> { stopped, timer, wake }
 
-	const until = Date.now() + DURATION_MS;
-	voiceShop.grant(senderID, "pack", item.key, until);
-
-	const player = await getPlayer(usersData, senderID);
-	const buffer = await renderReceipt({ ...player, before: paid.before, item, until, userID: senderID, isVoice: false });
-	await sendImage(api, threadID, buffer);
-
-	return runSequence(api, threadID, senderID, item.key);
-}
-
-/* ————————————————— تنفيذ الحزمة الصوتية ————————————————— */
-
-const sequences = new Map();
-
-function stopSequence(threadID, senderID) {
-	const key = `${threadID}:${senderID}`;
-	const control = sequences.get(key);
-	if (!control) return false;
-	control.stopped = true;
-	if (control.timer) clearTimeout(control.timer);
-	sequences.delete(key);
+function stopRun(threadID, uid) {
+	const run = runs.get(`${threadID}:${uid}`);
+	if (!run) return false;
+	run.stopped = true;
+	if (run.timer) clearTimeout(run.timer);
+	if (run.wake) run.wake();
+	runs.delete(`${threadID}:${uid}`);
 	return true;
 }
 
-async function runSequence(api, threadID, senderID, packKey) {
-	const sequence = voiceShop.packSequence(packKey);
-	if (!sequence.length) return;
+function shuffled(list) {
+	const a = list.slice();
+	for (let i = a.length - 1; i > 0; i--) {
+		const j = Math.floor(Math.random() * (i + 1));
+		[a[i], a[j]] = [a[j], a[i]];
+	}
+	return a;
+}
 
-	const key = `${threadID}:${senderID}`;
-	stopSequence(threadID, senderID);
-	const control = { stopped: false, timer: null };
-	sequences.set(key, control);
+async function runPack(api, threadID, uid, packKey, replyTo) {
+	const lines = shuffled(voiceShop.packSequence(packKey));
+	if (!lines.length) return;
+	const key = `${threadID}:${uid}`;
+	const run = { stopped: false, timer: null, wake: null };
+	runs.set(key, run);
+	const voiceKey = voiceShop.activeVoice(uid);
+	fs.mkdirSync(CACHE_DIR, { recursive: true });
 
-	const voiceKey = voiceShop.activeVoice(senderID);
-	await fs.ensureDir(CACHE_DIR);
+	await sendAsync(api, `🎧 ${ui.bold("PACK STARTED")}\n${lines.length} مقاطع قادمة، بينها ${ui.fmtDuration(GAP_MS)}.\nللإيقاف اكتب: وقف`, threadID, replyTo);
 
-	api.sendMessage("💋 لا تكتب شيئاً… خليه يهدر 😏\nللإيقاف: **وقف**", threadID);
-
-	for (let index = 0; index < sequence.length; index++) {
-		if (control.stopped) break;
-		const step = sequence[index];
-
+	for (let i = 0; i < lines.length; i++) {
+		if (run.stopped) return;
+		const file = path.join(CACHE_DIR, `pack_${uid}_${Date.now()}_${i}.mp3`);
 		try {
-			if (step.sfx) {
-				const url = voiceShop.SFX[step.sfx];
-				if (url) {
-					const response = await axios.get(url, { responseType: "arraybuffer", timeout: 15000 });
-					const filePath = path.join(CACHE_DIR, `sfx_${Date.now()}_${index}.mp3`);
-					await fs.writeFile(filePath, Buffer.from(response.data));
-					await api.sendMessage({ attachment: fs.createReadStream(filePath) }, threadID);
-					voice.cleanup(filePath, 8000);
-				}
-			}
-			else {
-				const filePath = path.join(CACHE_DIR, `seq_${senderID}_${Date.now()}_${index}.mp3`);
-				await voice.synthesize({ text: step.text, voiceKey, filePath, rate: step.rate });
-				await api.sendMessage({ attachment: fs.createReadStream(filePath) }, threadID);
-				voice.cleanup(filePath, 10000);
-			}
+			await voice.synthesize({ text: lines[i].text, voiceKey, filePath: file, rate: lines[i].rate, pitch: lines[i].pitch });
+			if (run.stopped) { voice.cleanup(file, 1000); return; }
+			await sendAsync(api, { attachment: fs.createReadStream(file) }, threadID, replyTo);
 		}
 		catch (error) {
 			console.log("[shop] مقطع فشل:", error.message);
 		}
-
-		if (index < sequence.length - 1) {
-			await new Promise((resolve) => { control.timer = setTimeout(resolve, 10000); });
+		finally {
+			voice.cleanup(file, 12000);
+		}
+		if (i < lines.length - 1 && !run.stopped) {
+			await new Promise((resolve) => { run.wake = resolve; run.timer = setTimeout(resolve, GAP_MS); });
 		}
 	}
-
-	sequences.delete(key);
+	if (runs.get(key) === run) {
+		runs.delete(key);
+		await sendAsync(api, "✅ انتهت الحزمة.", threadID, replyTo);
+	}
 }
 
-/* ————————————————— الأوامر ————————————————— */
-
-module.exports.onStart = async function ({ api, event, usersData }) {
-	const { senderID, threadID } = event;
-	const action = "";
-
-	return openMain(api, threadID, senderID, usersData);
-};
-
-module.exports.onChat = async function ({ event }) {
-	const body = String(event.body || "").trim().toLowerCase();
-	if (!["وقف", "stop", "سكت"].includes(body)) return;
-
-	const userID = String(event.senderID || event.userID || "");
-	stopSequence(event.threadID, userID);
-};
-
-module.exports.onReply = async function ({ api, event, usersData, Reply }) {
-	const { senderID, threadID, body } = event;
-	const raw = String(body || "").trim();
-
-	if (["وقف", "stop", "خروج", "اغلاق"].includes(raw.toLowerCase())) {
-		global.GoatBot.onReply.delete(Reply.messageID);
-		stopSequence(threadID, senderID);
-		return api.sendMessage("✅ **CLOSED**", threadID);
+async function buyPack(api, message, event, uid, usersData, item) {
+	if (runs.has(`${event.threadID}:${uid}`)) {
+		return message.reply("⏳ لديك حزمة تعمل الآن. اكتب «وقف» أولًا ثم اشترِ من جديد.");
 	}
-
-	const digits = voiceShop.toLatin(raw).replace(/[^0-9]/g, "");
-	const choice = parseInt(digits, 10);
-	if (!Number.isInteger(choice)) {
-		return api.sendMessage("⚠️ ردّ برقم من الصورة فقط", threadID);
+	const paid = await wallet.charge(usersData, uid, item.price);
+	if (paid.error) {
+		return message.reply(paid.balance !== undefined
+			? `❌ ${paid.error}.\nتحتاج ${wallet.fmt(item.price)}$ ورصيدك ${wallet.fmt(paid.balance)}$.`
+			: `❌ ${paid.error}`);
 	}
+	const until = Date.now() + voiceShop.DURATION_MS;
+	voiceShop.grant(uid, "pack", item.key, until);
+	const player = await getPlayer(usersData, uid);
+	const info = await sendReceipt(message, { ...player, before: paid.before, after: paid.after, item, until, kind: "pack" },
+		`🎧 ${ui.bold("PACK PURCHASED")} · ${item.name}`);
+	const replyTo = (info && info.messageID) || event.messageID;
+	runPack(api, event.threadID, uid, item.key, replyTo).catch(e => console.log("[shop] خطأ الحزمة:", e.message));
+}
 
-	if (Reply.state === "main") {
-		const item = voiceShop.SHOP_ITEMS.find(entry => entry.id === choice);
-		if (!item) return api.sendMessage("⚠️ الرقم غير صحيح — اختر من الصورة", threadID);
+/* ————————————————— الأمر ————————————————— */
+module.exports = {
+	config: {
+		name: "shop",
+		aliases: ["متجر", "store"],
+		version: "6.0",
+		author: "Acard",
+		countDown: 3,
+		role: 0,
+		category: "economy",
+		shortDescription: { ar: "المتجر بالصور: أصوات وحِزم صوتية", en: "Shop: voices and sound packs" },
+		description: { ar: "المتجر بالصور: أصوات وحِزم صوتية", en: "Shop: voices and sound packs" },
+		guide: { ar: "{pn} — افتح المتجر ثم ردّ على الصورة برقم", en: "{pn} — open the shop and reply with a number" }
+	},
 
-		global.GoatBot.onReply.delete(Reply.messageID);
+	onStart: async function ({ message, event, usersData }) {
+		return showScreen(message, renderMain, `🛒 ${ui.bold("SHOP")}\nردّ على الصورة برقم القسم.`, event.senderID, "main", usersData);
+	},
 
-		if (item.key === "voices") return openVoices(api, threadID, senderID, usersData);
-		if (item.key === "packs") return openPacks(api, threadID, senderID, usersData);
-		return api.sendMessage(`ℹ️ «${item.name}» متوفر في المتجر القديم: **/shop2**`, threadID);
-	}
+	onChat: async function ({ event, api }) {
+		const body = ui.norm(event.body);
+		if (!["وقف", "stop", "سكت"].map(ui.norm).includes(body)) return;
+		const uid = String(event.senderID || "");
+		if (stopRun(event.threadID, uid)) await sendAsync(api, "🛑 تم إيقاف الحزمة.", event.threadID, event.messageID);
+	},
 
-	if (Reply.state === "voices") {
-		const item = voiceShop.VOICE_ITEMS.find(entry => entry.id === choice);
-		if (!item) return api.sendMessage("⚠️ الرقم غير صحيح — اختر من الصورة", threadID);
-		global.GoatBot.onReply.delete(Reply.messageID);
-		return buyVoice(api, threadID, senderID, usersData, item);
-	}
+	onReply: async function ({ message, event, Reply, usersData, api }) {
+		const uid = String(event.senderID);
+		if (uid !== String(Reply.author)) return;
+		if (blacklist.get(uid) && !ui.isBotAdmin(uid)) return;
+		if (Reply.expires && Reply.expires < Date.now()) {
+			global.GoatBot.onReply.delete(Reply.messageID);
+			return message.reply("⌛ انتهت صلاحية هذه الصورة. اكتب /shop من جديد.");
+		}
 
-	if (Reply.state === "packs") {
-		const item = voiceShop.PACK_ITEMS.find(entry => entry.id === choice);
-		if (!item) return api.sendMessage("⚠️ الرقم غير صحيح — اختر من الصورة", threadID);
-		global.GoatBot.onReply.delete(Reply.messageID);
-		return buyPack(api, threadID, senderID, usersData, item);
+		const raw = ui.norm(ui.toLatinDigits(event.body));
+		if (["خروج", "اغلاق", "exit", "close"].map(ui.norm).includes(raw)) {
+			global.GoatBot.onReply.delete(Reply.messageID);
+			return message.reply("✅ تم إغلاق المتجر.");
+		}
+		if (!/^\d+$/.test(raw)) return message.reply("⚠️ ردّ برقم من الصورة فقط.\nمثال: 1");
+		const choice = parseInt(raw, 10);
+
+		if (buying.has(uid)) return;
+		buying.add(uid);
+		try {
+			if (Reply.state === "main") {
+				const item = voiceShop.SHOP_ITEMS.find(x => x.id === choice);
+				if (!item) return message.reply(`⚠️ الرقم ${choice} غير موجود. اختر من الصورة.`);
+				global.GoatBot.onReply.delete(Reply.messageID);
+				if (item.key === "voices") return await showScreen(message, renderVoices, `🎙️ ${ui.bold("VOICES")}\nردّ برقم الصوت.`, uid, "voices", usersData);
+				return await showScreen(message, renderPacks, `🎧 ${ui.bold("SOUND PACKS")}\nردّ برقم الحزمة.`, uid, "packs", usersData);
+			}
+			if (Reply.state === "voices") {
+				const item = voiceShop.VOICE_ITEMS.find(x => x.id === choice);
+				if (!item) return message.reply(`⚠️ الرقم ${choice} غير موجود. اختر من 1 إلى ${voiceShop.VOICE_ITEMS.length}.`);
+				global.GoatBot.onReply.delete(Reply.messageID);
+				return await buyVoice(message, uid, usersData, item);
+			}
+			if (Reply.state === "packs") {
+				const item = voiceShop.PACK_ITEMS.find(x => x.id === choice);
+				if (!item) return message.reply(`⚠️ الرقم ${choice} غير موجود. اختر من 1 إلى ${voiceShop.PACK_ITEMS.length}.`);
+				global.GoatBot.onReply.delete(Reply.messageID);
+				return await buyPack(api, message, event, uid, usersData, item);
+			}
+		}
+		finally {
+			buying.delete(uid);
+		}
 	}
 };
