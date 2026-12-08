@@ -27,6 +27,38 @@ module.exports = {
 		const typed = args.join(" ").trim();
 		const text = typed || (event.messageReply && event.messageReply.body) || "";
 
+		// أوامر الأدمن لإدارة ElevenLabs
+		if (ui.isBotAdmin(senderID) && ui.norm(args[0]) === "eleven") {
+			const sub = ui.norm(args[1]);
+			if (sub === "refresh") {
+				const map = await voice.elevenRefresh();
+				return api.sendMessage(`🔄 ${ui.bold("ELEVEN")}\nأُعيد اختيار الأصوات (${Object.keys(map).length} من ${voice.SLOT_ORDER.length}).\nللتفاصيل: ${prefix}say eleven`, threadID, messageID);
+			}
+			if (sub === "set") {
+				const slot = String(args[2] || "").toLowerCase();
+				const id = String(args[3] || "");
+				if (!voice.SLOT_ORDER.includes(slot) || id.length < 10) {
+					return api.sendMessage(`⚠️ الصيغة: ${prefix}say eleven set <الصوت> <voice_id>\nالأصوات: ${voice.SLOT_ORDER.join(" · ")}\nمثال: ${prefix}say eleven set alpha JBFqnCBsd6RMkjVDRZzb`, threadID, messageID);
+				}
+				voice.elevenSet(slot, id);
+				return api.sendMessage(`✅ ${slot} ← ${id}`, threadID, messageID);
+			}
+			const st = voice.elevenStatus();
+			const rows = voice.SLOT_ORDER.map(k => `• ${k} ← ${st.map[k] ? st.map[k].name : "لم يُختر بعد"}`);
+			return api.sendMessage([
+				`🎙️ ${ui.bold("ELEVENLABS")}`,
+				"━━━━━━━━━━━━",
+				`المفتاح: ${st.enabled ? "مفعّل ✅" : "غير مضاف ⛔"}${st.paused ? " (موقوف مؤقتًا بسبب خطأ)" : ""}`,
+				`النموذج: ${st.model}`,
+				`الاستهلاك هذا الشهر: ${st.used} من ${st.cap} حرف`,
+				"━━━━━━━━━━━━",
+				...rows,
+				"━━━━━━━━━━━━",
+				`${prefix}say eleven refresh — إعادة الاختيار`,
+				`${prefix}say eleven set <الصوت> <voice_id> — تعيين يدوي`
+			].join("\n"), threadID, messageID);
+		}
+
 		if (["voices", "voice", "اصوات", "صوت"].includes(ui.norm(typed))) {
 			return api.sendMessage(`🎙️ لتغيير الصوت افتح المتجر: ${prefix}shop\nثم اختر VOICES.`, threadID, messageID);
 		}
