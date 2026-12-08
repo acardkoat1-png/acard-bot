@@ -9,6 +9,8 @@
 
 const fs = require("fs");
 const path = require("path");
+const https = require("https");
+const ui = require("./ui.js");
 
 let EdgeTTSCtor = null;
 try {
@@ -73,6 +75,178 @@ async function withTimeout(promise, ms, label) {
 	}
 }
 
+
+/* ————————————————— ElevenLabs (الجودة الأعلى — اختياري) ————————————————— */
+/*
+ * يعمل فقط إذا وُضع المفتاح في المتغيّر ELEVENLABS_API_KEY على Railway.
+ * وإلا (أو عند أي فشل / تجاوز الحد الشهري) يرجع تلقائيًا إلى Edge ثم Google.
+ * يختار البوت لكل صوت في المتجر أنسب صوت جاهز في حسابك (حسب الجنس والعمر والوصف) ويحفظ الاختيار.
+ */
+const eStore = ui.makeStore("elevenVoices.json", { map: {}, usage: { month: "", chars: 0 } });
+const ELEVEN_MAX_CHARS = 220;
+let elevenPausedUntil = 0;
+let mapFailedAt = 0;
+
+// مواصفات كل صوت: الجنس والأعمار والكلمات الدالة + إعدادات النبرة
+const SLOTS = {
+	jamal: { gender: "male", ages: ["middle_aged"], words: ["deep", "confident", "authoritative", "professional", "calm"], st: 0.5, style: 0.1, speed: 1.0 },
+	shakir: { gender: "male", ages: ["young", "middle_aged"], words: ["casual", "friendly", "playful", "cheeky", "conversational"], st: 0.4, style: 0.25, speed: 1.05 },
+	alpha: { gender: "male", ages: ["middle_aged", "old"], words: ["deep", "raspy", "gravelly", "strong", "intense", "authoritative", "serious"], st: 0.6, style: 0.2, speed: 0.95 },
+	laith: { gender: "male", ages: ["young"], words: ["energetic", "friendly", "upbeat", "casual"], st: 0.45, style: 0.2, speed: 1.0 },
+	shy: { gender: "female", ages: ["young"], words: ["soft", "gentle", "sweet", "cute", "playful", "bright"], st: 0.35, style: 0.35, speed: 1.05 },
+	salma: { gender: "female", ages: ["middle_aged", "young"], words: ["warm", "friendly", "calm", "pleasant"], st: 0.5, style: 0.15, speed: 1.0 },
+	mouna: { gender: "female", ages: ["young"], words: ["pleasant", "bright", "upbeat", "charming"], st: 0.45, style: 0.2, speed: 1.0 },
+	velvet: { gender: "female", ages: ["middle_aged", "young"], words: ["sultry", "seductive", "velvety", "husky", "soft", "warm", "smooth"], st: 0.5, style: 0.3, speed: 0.92 }
+};
+const SLOT_ORDER = ["alpha", "velvet", "shy", "jamal", "shakir", "laith", "salma", "mouna"];
+
+function elevenKey() { return process.env.ELEVENLABS_API_KEY || ""; }
+function elevenEnabled() { return !!elevenKey(); }
+function elevenModel() { return process.env.ELEVENLABS_MODEL || "eleven_multilingual_v2"; }
+function elevenCap() { return Number(process.env.ELEVENLABS_MONTHLY_CHARS) || 9000; }
+
+function defaultHttp({ method, host, path: reqPath, headers, body, timeout }) {
+	return new Promise((resolve, reject) => {
+		const req = https.request({ method, host, path: reqPath, headers, timeout: timeout || 20000 }, (res) => {
+			const chunks = [];
+			res.on("data", (c) => chunks.push(c));
+			res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, buffer: Buffer.concat(chunks) }));
+		});
+		req.on("error", reject);
+		req.on("timeout", () => req.destroy(new Error("ElevenLabs timeout")));
+		if (body) req.write(body);
+		req.end();
+	});
+}
+let httpImpl = defaultHttp;
+
+function usageNow() {
+	const month = new Date().toISOString().slice(0, 7);
+	if (eStore.data.usage.month !== month) { eStore.data.usage = { month, chars: 0 }; eStore.save(); }
+	return eStore.data.usage;
+}
+
+function scoreVoice(v, spec) {
+	const L = v.labels || {};
+	let s = 0;
+	if (String(L.gender || "").toLowerCase() === spec.gender) s += 10; else s -= 20;
+	const age = String(L.age || "").toLowerCase().replace(/[ -]/g, "_");
+	if (spec.ages.includes(age)) s += 4;
+	const text = `${L.descriptive || ""} ${L.description || ""} ${L.use_case || ""} ${v.description || ""}`.toLowerCase();
+	for (const w of spec.words) if (text.includes(w)) s += 2;
+	if (v.category === "premade") s += 1;
+	return s;
+}
+
+function assignVoices(list, existing) {
+	const map = { ...existing };
+	const used = new Set(Object.values(map).map(x => x.id));
+	for (const slot of SLOT_ORDER) {
+		if (map[slot]) continue;
+		let best = null, bestScore = -1e9;
+		for (const v of list) {
+			if (!v.voice_id || used.has(v.voice_id)) continue;
+			const sc = scoreVoice(v, SLOTS[slot]);
+			if (sc > bestScore) { bestScore = sc; best = v; }
+		}
+		if (best) { map[slot] = { id: best.voice_id, name: best.name || best.voice_id }; used.add(best.voice_id); }
+	}
+	return map;
+}
+
+async function fetchVoiceList() {
+	const headers = { "xi-api-key": elevenKey(), Accept: "application/json" };
+	for (const p of ["/v2/voices?page_size=100", "/v1/voices"]) {
+		try {
+			const res = await httpImpl({ method: "GET", host: "api.elevenlabs.io", path: p, headers, timeout: 15000 });
+			if (res.status !== 200) continue;
+			const data = JSON.parse(res.buffer.toString("utf8"));
+			if (Array.isArray(data.voices) && data.voices.length) {
+				const premade = data.voices.filter(v => v.category === "premade");
+				return premade.length >= 4 ? premade : data.voices;
+			}
+		}
+		catch (error) { /* جرّب المسار التالي */ }
+	}
+	return null;
+}
+
+async function ensureMap() {
+	const missing = SLOT_ORDER.some(k => !eStore.data.map[k]);
+	if (!missing) return eStore.data.map;
+	if (Date.now() - mapFailedAt < 60000) return eStore.data.map;
+	const list = await fetchVoiceList();
+	if (!list) { mapFailedAt = Date.now(); return eStore.data.map; }
+	eStore.data.map = assignVoices(list, eStore.data.map);
+	eStore.save();
+	return eStore.data.map;
+}
+
+async function generateEleven({ text, voiceKey, filePath }) {
+	if (!elevenEnabled()) throw new Error("ElevenLabs غير مفعّل");
+	const spec = SLOTS[voiceKey];
+	if (!spec) throw new Error("لا يوجد صوت ElevenLabs لهذا الاسم");
+	if (Date.now() < elevenPausedUntil) throw new Error("ElevenLabs موقوف مؤقتًا");
+	if (text.length > ELEVEN_MAX_CHARS) text = text.slice(0, ELEVEN_MAX_CHARS);
+	const usage = usageNow();
+	if (usage.chars + text.length > elevenCap()) throw new Error("تجاوز الحد الشهري لـ ElevenLabs");
+
+	const map = await ensureMap();
+	const entry = map && map[voiceKey];
+	if (!entry) throw new Error("تعذّر اختيار صوت ElevenLabs");
+
+	const body = JSON.stringify({
+		text,
+		model_id: elevenModel(),
+		voice_settings: { stability: spec.st, similarity_boost: 0.75, style: spec.style, use_speaker_boost: true, speed: spec.speed }
+	});
+	const res = await withTimeout(httpImpl({
+		method: "POST",
+		host: "api.elevenlabs.io",
+		path: `/v1/text-to-speech/${entry.id}?output_format=mp3_44100_64`,
+		headers: { "xi-api-key": elevenKey(), "Content-Type": "application/json", Accept: "audio/mpeg", "Content-Length": Buffer.byteLength(body) },
+		body,
+		timeout: 25000
+	}), 30000, "ElevenLabs");
+
+	if (res.status !== 200) {
+		if ([401, 402, 403, 429].includes(res.status)) elevenPausedUntil = Date.now() + 10 * 60 * 1000;
+		let detail = "";
+		try { detail = JSON.parse(res.buffer.toString("utf8")).detail; detail = typeof detail === "string" ? detail : (detail && detail.message) || ""; } catch (e) { /* تجاهل */ }
+		throw new Error(`ElevenLabs HTTP ${res.status}${detail ? " — " + detail : ""}`);
+	}
+	if (res.buffer.length < 1200) throw new Error("رد ElevenLabs فارغ");
+	fs.writeFileSync(filePath, res.buffer);
+	usage.chars += text.length;
+	eStore.save();
+	return filePath;
+}
+
+function elevenStatus() {
+	const usage = usageNow();
+	return {
+		enabled: elevenEnabled(),
+		model: elevenModel(),
+		used: usage.chars,
+		cap: elevenCap(),
+		paused: Date.now() < elevenPausedUntil,
+		map: eStore.data.map
+	};
+}
+
+async function elevenRefresh() {
+	eStore.data.map = {};
+	mapFailedAt = 0;
+	return ensureMap();
+}
+
+function elevenSet(slot, voiceId, name) {
+	if (!SLOTS[slot]) return false;
+	eStore.data.map[slot] = { id: String(voiceId), name: name || String(voiceId) };
+	eStore.save();
+	return true;
+}
+
 /* ————————————————— التوليد ————————————————— */
 async function generateEdge({ text, voiceKey, filePath, rate, pitch }) {
 	if (!EdgeTTSCtor) throw new Error("Edge TTS غير متاح");
@@ -125,6 +299,15 @@ async function synthesize({ text, voiceKey, filePath, rate, pitch }) {
 	if (!clean) throw new Error("النص فارغ");
 	fs.mkdirSync(path.dirname(filePath), { recursive: true });
 
+	if (elevenEnabled() && SLOTS[voiceKey]) {
+		try {
+			return await generateEleven({ text: clean, voiceKey, filePath });
+		}
+		catch (error) {
+			console.log("[voice] ElevenLabs فشل → Edge:", error.message);
+		}
+	}
+
 	let lastError = null;
 	for (let attempt = 0; attempt < 3; attempt++) {
 		try {
@@ -160,4 +343,8 @@ function isValidVoice(voiceKey) {
 	return Object.prototype.hasOwnProperty.call(VOICES, String(voiceKey));
 }
 
-module.exports = { VOICES, DEFAULT_VOICE, voiceInfo, isValidVoice, synthesize, cleanup, sanitize, toLatinDigits };
+module.exports = {
+	VOICES, DEFAULT_VOICE, voiceInfo, isValidVoice, synthesize, cleanup, sanitize, toLatinDigits,
+	elevenStatus, elevenRefresh, elevenSet, SLOT_ORDER,
+	__setHttp: (fn) => { httpImpl = fn || defaultHttp; elevenPausedUntil = 0; mapFailedAt = 0; }
+};
