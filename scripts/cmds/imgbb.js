@@ -1,7 +1,7 @@
 const axios = require("axios");
 const FormData = require("form-data");
 
-const IMGBB_API_KEY = "22f062007b2a03f7923f9e44558314b3";
+const IMGBB_API_KEY = process.env.IMGBB_API_KEY;
 
 module.exports = {
   config: {
@@ -14,7 +14,9 @@ module.exports = {
     guide: "{pn}imgbb (رد على صورة)"
   },
 
-  onStart: async function ({ api, event }) {
+  onStart: async function ({
+    api, event }) {
+    if (!IMGBB_API_KEY) return api.sendMessage("⚠️ مفتاح IMGBB_API_KEY غير مضبوط. أضفه في متغيرات البيئة.", event.threadID, event.messageID);
     try {
       const attachments = event.messageReply?.attachments;
 
