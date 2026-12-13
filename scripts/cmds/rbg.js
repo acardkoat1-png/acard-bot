@@ -1,5 +1,5 @@
 const axios = require("axios");
-const apiKey = "66e0cfbb-62b8-4829-90c7-c78cacc72ae2";
+const apiKey = process.env.KAIZ_API_KEY;
 
 module.exports = {
   config: {
@@ -12,7 +12,9 @@ module.exports = {
     guide: "{pn} (رد على صورة)"
   },
 
-  onStart: async function({ api, event, args }) {
+  onStart: async function({
+    api, event, args }) {
+    if (!apiKey) return api.sendMessage("⚠️ مفتاح KAIZ_API_KEY غير مضبوط. أضفه في متغيرات البيئة.", event.threadID, event.messageID);
     try {
       let imageUrl = "";
       if (event.type === "message_reply" && event.messageReply && event.messageReply.attachments && event.messageReply.attachments.length) {
