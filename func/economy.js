@@ -11,6 +11,8 @@
 
 "use strict";
 
+const ranks = require("./ranks.js");
+
 const START_BALANCE = 100;
 const MIN_BET = 10;
 const MAX_BET = 1e9;
@@ -103,6 +105,8 @@ class Wallet {
 		this.data = user && user.data && typeof user.data === "object" ? { ...user.data } : {};
 		this.money = toMoney(this.data.money);
 		this.dirty = false;
+		// مضاعف مكاسب الرتبة: عضو ×1 · مشرف ×1.1 · أونر ×1.2 (بونص مالي في كل شيء)
+		this.bonus = ranks.winBonus(user && user.userID);
 	}
 
 	get(key, fallback) {
@@ -117,7 +121,10 @@ class Wallet {
 	}
 
 	add(amount) {
-		return this.setMoney(this.money + num(amount, 0));
+		const value = num(amount, 0);
+		// يطبّق بونص الرتبة على المكاسب الموجبة فقط (لا على الخسائر)
+		const gain = value > 0 ? Math.floor(value * this.bonus) : value;
+		return this.setMoney(this.money + gain);
 	}
 
 	setMoney(amount) {

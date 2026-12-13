@@ -35,7 +35,8 @@
     "jsontomongodb.js",
     "jsontosqlite.js",
     "update.js",
-    "anti_isis_leave.js"
+    "anti_isis_leave.js",
+    "mafia.js"
   ],
   "commandEventUnload": [
     "autoinvite.js"
@@ -58,7 +59,7 @@
     "notification": {
       "delayPerGroup": 250
     },
-    "rank": {
+    "level": {
       "deltaNext": 5
     },
     "rankup": {

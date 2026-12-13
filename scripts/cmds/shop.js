@@ -11,6 +11,15 @@ const voice = require("../../func/voice.js");
 const voiceShop = require("../../func/voiceshop.js");
 const wallet = require("../../func/wallet.js");
 const blacklist = require("../../func/blacklist.js");
+const eco = require("../../func/economy.js");
+
+// التسعير: إذا تجاوز الرصيد 100k يصبح السعر نسبة مئوية من الرصيد، وإلا السعر الأساسي
+const RICH_THRESHOLD = 100000;
+function priceFor(item, balance) {
+	const base = Math.floor(item.price || 0);
+	if (balance > RICH_THRESHOLD && item.pct) return Math.max(base, Math.floor(balance * item.pct));
+	return base;
+}
 
 const AVATAR_TOKEN = "6628568379%7Cc1e620fa708a1d5696fb991c1bde5662";
 const TTL = 15 * 60 * 1000;
@@ -205,12 +214,19 @@ function voiceStatus(uid) {
 	return `الصوت: ${voice.voiceInfo(voiceShop.activeVoice(uid)).label} · باقي ${ui.fmtDuration(exp - Date.now())}`;
 }
 
+/** شريط حالة واحد: الصوت + الدرع */
+function statusLine(p) {
+	const left = (p.shieldUntil || 0) - Date.now();
+	const shield = left > 0 ? `🛡️ الدرع: ${ui.fmtDuration(left)}` : "🛡️ بلا درع";
+	return `${voiceStatus(p.uid)}  ·  ${shield}`;
+}
+
 /* ————————————————— الشاشات ————————————————— */
 async function renderMain(p) {
 	const rows = voiceShop.SHOP_ITEMS;
 	const H = 150 + rows.length * 96 + 205;
 	const { canvas, ctx } = newCanvas(H);
-	drawUserBar(ctx, { ...p, subtitle: voiceStatus(p.uid) });
+	drawUserBar(ctx, { ...p, subtitle: statusLine(p) });
 	drawHeader(ctx, "SHOP", "ردّ على هذه الصورة برقم القسم", 148);
 	const accents = [C.cyan, C.pink];
 	rows.forEach((it, i) => drawRow(ctx, 190 + i * 96, 84, { num: it.id, icon: ICONS[it.key], emoji: it.emoji, title: it.name, subtitle: it.desc, accent: accents[i % 2] }));
@@ -218,14 +234,15 @@ async function renderMain(p) {
 	const y = 190 + rows.length * 96 + 6;
 	ctx.fillStyle = "rgba(255,255,255,0.05)"; ui.roundRect(ctx, 30, y, W - 60, 92, 16); ctx.fill();
 	ctx.textAlign = "left"; ctx.fillStyle = "rgba(255,255,255,0.45)"; ctx.font = `bold 13px ${ui.FONT}`;
-	ctx.fillText("YOUR STATUS", 54, y + 28);
+	ctx.fillText("YOUR STATUS", 54, y + 26);
 	ctx.fillStyle = "#fff"; ctx.font = `17px ${ui.FONT}`;
 	const exp = voiceShop.voiceExpiry(p.uid);
-	ctx.fillText(exp ? `صوتك الحالي: ${voice.voiceInfo(voiceShop.activeVoice(p.uid)).label}` : "صوتك الحالي: الافتراضي", 54, y + 58);
-	ctx.textAlign = "right"; ctx.fillStyle = exp ? C.green : C.cyan; ctx.font = `bold 17px ${ui.FONT}`;
-	ctx.fillText(exp ? ui.rtl(`ينتهي بعد ${ui.fmtDuration(exp - Date.now())}`) : "مجاني", W - 54, y + 58);
-	ctx.fillStyle = "rgba(255,255,255,0.40)"; ctx.font = `14px ${ui.FONT}`;
-	ctx.fillText("كل ما تشتريه يدوم 24 ساعة ثم يعود الصوت الافتراضي", W - 54, y + 80);
+	const shieldLeft = (p.shieldUntil || 0) - Date.now();
+	ctx.fillText(exp ? `صوتك الحالي: ${voice.voiceInfo(voiceShop.activeVoice(p.uid)).label}` : "صوتك الحالي: الافتراضي", 54, y + 54);
+	ctx.textAlign = "right"; ctx.fillStyle = shieldLeft > 0 ? C.green : C.cyan; ctx.font = `bold 17px ${ui.FONT}`;
+	ctx.fillText(shieldLeft > 0 ? "🛡️ محمي من السرقة" : "🛡️ بدون حماية", W - 54, y + 54);
+	ctx.textAlign = "left"; ctx.fillStyle = "rgba(255,255,255,0.55)"; ctx.font = `14px ${ui.FONT}`;
+	ctx.fillText(shieldLeft > 0 ? `درعك فعّال · باقي ${ui.fmtDuration(shieldLeft)}` : "اشترِ درعًا من القسم 3 لحماية رصيدك", 54, y + 79);
 	drawFooter(ctx, H, "Acard Bot  •  للإغلاق ردّ بـ: خروج");
 	return canvas.toBuffer("image/png");
 }
@@ -234,13 +251,13 @@ async function renderVoices(p) {
 	const rows = voiceShop.VOICE_ITEMS;
 	const H = 190 + rows.length * 90 + 60;
 	const { canvas, ctx } = newCanvas(H);
-	drawUserBar(ctx, { ...p, subtitle: voiceStatus(p.uid) });
+	drawUserBar(ctx, { ...p, subtitle: statusLine(p) });
 	drawHeader(ctx, "VOICES", "ردّ برقم الصوت — الشراء لمدة 24 ساعة", 148);
 	const current = voiceShop.activeVoice(p.uid);
 	const hasPaid = !!voiceShop.voiceExpiry(p.uid);
 	rows.forEach((it, i) => {
 		const isCurrent = it.voice === current && (it.price > 0 ? hasPaid : !hasPaid);
-		let tag = "$" + wallet.fmt(it.price), tagColor = C.gold, tagSub = "24h";
+		let tag = "$" + wallet.fmt(priceFor(it, p.money)), tagColor = C.gold, tagSub = "24h";
 		if (it.price === 0) { tag = isCurrent ? "USING" : "FREE"; tagColor = C.cyan; tagSub = ""; }
 		else if (isCurrent) { tag = "ACTIVE"; tagColor = C.green; tagSub = ui.rtl(`باقي ${ui.fmtDuration(voiceShop.voiceExpiry(p.uid) - Date.now())}`); }
 		drawRow(ctx, 190 + i * 90, 80, {
@@ -257,9 +274,9 @@ async function renderPacks(p) {
 	const rows = voiceShop.PACK_ITEMS;
 	const H = 190 + rows.length * 96 + 130;
 	const { canvas, ctx } = newCanvas(H);
-	drawUserBar(ctx, { ...p, subtitle: voiceStatus(p.uid) });
+	drawUserBar(ctx, { ...p, subtitle: statusLine(p) });
 	drawHeader(ctx, "SOUND PACKS", "ردّ برقم الحزمة", 148);
-	rows.forEach((it, i) => drawRow(ctx, 190 + i * 96, 84, { num: it.id, icon: ICONS[it.key], emoji: it.emoji, title: it.name, subtitle: it.desc, accent: C.pink, tag: "$" + wallet.fmt(it.price), tagColor: C.gold, tagSub: "24h" }));
+	rows.forEach((it, i) => drawRow(ctx, 190 + i * 96, 84, { num: it.id, icon: ICONS[it.key], emoji: it.emoji, title: it.name, subtitle: it.desc, accent: C.pink, tag: "$" + wallet.fmt(priceFor(it, p.money)), tagColor: C.gold, tagSub: "24h" }));
 	const y = 190 + rows.length * 96 + 4;
 	ctx.fillStyle = "rgba(255,255,255,0.05)"; ui.roundRect(ctx, 30, y, W - 60, 86, 16); ctx.fill();
 	ctx.textAlign = "right"; ctx.fillStyle = "rgba(255,255,255,0.75)"; ctx.font = `16px ${ui.FONT}`;
@@ -269,20 +286,68 @@ async function renderPacks(p) {
 	return canvas.toBuffer("image/png");
 }
 
+async function renderShield(p) {
+	const rows = voiceShop.SHIELD_ITEMS;
+	const H = 190 + rows.length * 96 + 150;
+	const { canvas, ctx } = newCanvas(H);
+	drawUserBar(ctx, { ...p, subtitle: statusLine(p) });
+	drawHeader(ctx, "SHIELD", "ردّ برقم الدرع — مدة محدودة تحميك من السرقة", 148);
+	const left = (p.shieldUntil || 0) - Date.now();
+	rows.forEach((it, i) => drawRow(ctx, 190 + i * 96, 84, {
+		num: it.id, icon: "shield", emoji: it.emoji, title: it.name, subtitle: it.desc,
+		accent: [C.cyan, C.green, C.violet][i % 3],
+		tag: "$" + wallet.fmt(priceFor(it, p.money)), tagColor: C.gold,
+		tagSub: ui.fmtDuration(it.minutes * 60000)
+	}));
+	const y = 190 + rows.length * 96 + 4;
+	ctx.fillStyle = "rgba(255,255,255,0.05)"; ui.roundRect(ctx, 30, y, W - 60, 96, 16); ctx.fill();
+	ctx.textAlign = "right"; ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.font = `16px ${ui.FONT}`;
+	ctx.fillText("الدرع يمنع سرقة رصيدك خلال مدته", W - 54, y + 34);
+	ctx.fillText(ui.rtl("ويمكن تجديده في أي وقت وتُضاف المدة المتبقية"), W - 54, y + 62);
+	ctx.fillStyle = left > 0 ? C.green : C.cyan; ctx.font = `bold 15px ${ui.FONT}`;
+	ctx.fillText(left > 0 ? ui.rtl(`درعك الحالي: باقي ${ui.fmtDuration(left)}`) : "لا يوجد درع فعّال حاليًا", W - 54, y + 86);
+	drawFooter(ctx, H, "الإغلاق: خروج");
+	return canvas.toBuffer("image/png");
+}
+
+async function renderBlacklist(p) {
+	const rows = voiceShop.BLACKLIST_ITEMS;
+	const H = 190 + rows.length * 96 + 150;
+	const { canvas, ctx } = newCanvas(H);
+	drawUserBar(ctx, { ...p, subtitle: statusLine(p) });
+	drawHeader(ctx, "BLACKLIST", "ردّ برقم المدة ثم منشن الشخص", 148);
+	rows.forEach((it, i) => drawRow(ctx, 190 + i * 96, 84, {
+		num: it.id, icon: "smile", emoji: it.emoji, title: it.name, subtitle: it.desc,
+		accent: [C.orange, C.pink, C.violet][i % 3],
+		tag: "$" + wallet.fmt(priceFor(it, p.money)), tagColor: C.gold,
+		tagSub: ui.fmtDuration(it.minutes * 60000)
+	}));
+	const y = 190 + rows.length * 96 + 4;
+	ctx.fillStyle = "rgba(255,255,255,0.05)"; ui.roundRect(ctx, 30, y, W - 60, 96, 16); ctx.fill();
+	ctx.textAlign = "right"; ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.font = `16px ${ui.FONT}`;
+	ctx.fillText("العضو المكتوم لا يستطيع استخدام البوت خلال المدة", W - 54, y + 34);
+	ctx.fillText("يمكنك كتم أي عضو بنفسك دون انتظار المشرف", W - 54, y + 62);
+	ctx.fillStyle = C.pink; ctx.font = `bold 15px ${ui.FONT}`;
+	ctx.fillText(ui.rtl("بعد اختيار الرقم سيرسل البوت: منشن الشخص"), W - 54, y + 86);
+	drawFooter(ctx, H, "الإغلاق: خروج");
+	return canvas.toBuffer("image/png");
+}
+
 async function renderReceipt(p) {
+	const productLabel = p.productLabel || (p.kind === "voice" ? `Voice · ${voice.voiceInfo(p.item.voice).label}` : "Sound Pack");
 	const rows = [
-		["PRODUCT", p.kind === "voice" ? `Voice · ${voice.voiceInfo(p.item.voice).label}` : "Sound Pack", "#fff"],
+		["PRODUCT", productLabel, "#fff"],
 		["PRICE", "-$" + wallet.fmt(p.item.price), C.gold],
 		["BEFORE", "$" + wallet.fmt(p.before), "#fff"],
 		["AFTER", "$" + wallet.fmt(p.after), C.green],
-		["VALID FOR", "24 hours", C.cyan],
+		["VALID FOR", p.validLabel || "24 hours", C.cyan],
 		["EXPIRES", fmtLocal(p.until) + "  (Morocco)", "rgba(255,255,255,0.8)"],
 		["SPENT IN SHOP", "$" + wallet.fmt(p.item.price), "rgba(255,255,255,0.8)"]
 	];
 	const top = 300;
 	const H = top + rows.length * 42 + 70;
 	const { canvas, ctx } = newCanvas(H);
-	drawUserBar(ctx, { ...p, subtitle: voiceStatus(p.uid) });
+	drawUserBar(ctx, { ...p, subtitle: statusLine(p) });
 
 	ctx.fillStyle = "rgba(126,224,161,0.12)";
 	ctx.beginPath(); ctx.arc(W / 2, 166, 40, 0, Math.PI * 2); ctx.fill();
@@ -309,12 +374,18 @@ async function renderReceipt(p) {
 /* ————————————————— مساعدات ————————————————— */
 async function getPlayer(usersData, uid) {
 	const u = await usersData.get(uid);
-	return { uid: String(uid), name: (u && u.name) || "عضو", money: await wallet.balance(usersData, uid), avatar: await loadAvatar(uid) };
+	return {
+		uid: String(uid),
+		name: (u && u.name) || "عضو",
+		money: await wallet.balance(usersData, uid),
+		avatar: await loadAvatar(uid),
+		shieldUntil: eco.num(u && u.data && u.data.shieldUntil, 0)
+	};
 }
 
-function listen(info, author, state) {
+function listen(info, author, state, extra) {
 	if (!info || !info.messageID) return;
-	global.GoatBot.onReply.set(info.messageID, { commandName: "shop", messageID: info.messageID, author: String(author), state, expires: Date.now() + TTL });
+	global.GoatBot.onReply.set(info.messageID, { commandName: "shop", messageID: info.messageID, author: String(author), state, expires: Date.now() + TTL, ...(extra || {}) });
 }
 
 function sendAsync(api, form, threadID, replyTo) {
@@ -339,8 +410,10 @@ async function showScreen(message, render, caption, author, state, usersData) {
 
 function textFallback(state, p) {
 	const head = `🛒 ${ui.bold("SHOP")}\n💰 رصيدك: ${wallet.fmt(p.money)}$\n━━━━━━━━━━━━\n`;
-	if (state === "voices") return head + voiceShop.VOICE_ITEMS.map(v => `${v.id}) ${v.emoji} ${v.name} — ${v.price ? wallet.fmt(v.price) + "$" : "مجاني"}\n   ${v.desc}`).join("\n") + "\n━━━━━━━━━━━━\n↩️ ردّ برقم الصوت";
-	if (state === "packs") return head + voiceShop.PACK_ITEMS.map(v => `${v.id}) ${v.emoji} ${v.name} — ${wallet.fmt(v.price)}$\n   ${v.desc}`).join("\n") + "\n━━━━━━━━━━━━\n↩️ ردّ برقم الحزمة";
+	if (state === "voices") return head + voiceShop.VOICE_ITEMS.map(v => `${v.id}) ${v.emoji} ${v.name} — ${priceFor(v, p.money) ? wallet.fmt(priceFor(v, p.money)) + "$" : "مجاني"}\n   ${v.desc}`).join("\n") + "\n━━━━━━━━━━━━\n↩️ ردّ برقم الصوت";
+	if (state === "packs") return head + voiceShop.PACK_ITEMS.map(v => `${v.id}) ${v.emoji} ${v.name} — ${wallet.fmt(priceFor(v, p.money))}$\n   ${v.desc}`).join("\n") + "\n━━━━━━━━━━━━\n↩️ ردّ برقم الحزمة";
+	if (state === "shield") return head + voiceShop.SHIELD_ITEMS.map(v => `${v.id}) ${v.emoji} ${v.name} — ${wallet.fmt(priceFor(v, p.money))}$ (${ui.fmtDuration(v.minutes * 60000)})\n   ${v.desc}`).join("\n") + "\n━━━━━━━━━━━━\n↩️ ردّ برقم الدرع";
+	if (state === "blacklist") return head + voiceShop.BLACKLIST_ITEMS.map(v => `${v.id}) ${v.emoji} ${v.name} — ${wallet.fmt(priceFor(v, p.money))}$ (${ui.fmtDuration(v.minutes * 60000)})\n   ${v.desc}`).join("\n") + "\n━━━━━━━━━━━━\n↩️ ردّ برقم المدة ثم منشن الشخص";
 	return head + voiceShop.SHOP_ITEMS.map(v => `${v.id}) ${v.emoji} ${v.name} — ${v.desc}`).join("\n") + "\n━━━━━━━━━━━━\n↩️ ردّ برقم القسم";
 }
 
@@ -367,16 +440,17 @@ async function buyVoice(message, uid, usersData, item) {
 		return message.reply(`ℹ️ ${voice.voiceInfo(item.voice).label} هو صوتك الحالي بالفعل.\nينتهي بعد ${ui.fmtDuration(exp - Date.now())}.`);
 	}
 
-	const paid = await wallet.charge(usersData, uid, item.price);
+	const price = priceFor(item, await wallet.balance(usersData, uid));
+	const paid = await wallet.charge(usersData, uid, price);
 	if (paid.error) {
 		return message.reply(paid.balance !== undefined
-			? `❌ ${paid.error}.\nتحتاج ${wallet.fmt(item.price)}$ ورصيدك ${wallet.fmt(paid.balance)}$.`
+			? `❌ ${paid.error}.\nتحتاج ${wallet.fmt(price)}$ ورصيدك ${wallet.fmt(paid.balance)}$.`
 			: `❌ ${paid.error}`);
 	}
 	const until = Date.now() + voiceShop.DURATION_MS;
 	voiceShop.setVoice(uid, item.voice, until);
 	const player = await getPlayer(usersData, uid);
-	await sendReceipt(message, { ...player, before: paid.before, after: paid.after, item, until, kind: "voice" },
+	await sendReceipt(message, { ...player, before: paid.before, after: paid.after, item: { ...item, price }, until, kind: "voice" },
 		`🎙️ ${ui.bold("VOICE ACTIVATED")} · ${voice.voiceInfo(item.voice).label}\nجرّبه الآن: /say مرحبا`);
 }
 
@@ -441,19 +515,68 @@ async function buyPack(api, message, event, uid, usersData, item) {
 	if (runs.has(`${event.threadID}:${uid}`)) {
 		return message.reply("⏳ لديك حزمة تعمل الآن. اكتب «وقف» أولًا ثم اشترِ من جديد.");
 	}
-	const paid = await wallet.charge(usersData, uid, item.price);
+	const price = priceFor(item, await wallet.balance(usersData, uid));
+	const paid = await wallet.charge(usersData, uid, price);
 	if (paid.error) {
 		return message.reply(paid.balance !== undefined
-			? `❌ ${paid.error}.\nتحتاج ${wallet.fmt(item.price)}$ ورصيدك ${wallet.fmt(paid.balance)}$.`
+			? `❌ ${paid.error}.\nتحتاج ${wallet.fmt(price)}$ ورصيدك ${wallet.fmt(paid.balance)}$.`
 			: `❌ ${paid.error}`);
 	}
 	const until = Date.now() + voiceShop.DURATION_MS;
 	voiceShop.grant(uid, "pack", item.key, until);
 	const player = await getPlayer(usersData, uid);
-	const info = await sendReceipt(message, { ...player, before: paid.before, after: paid.after, item, until, kind: "pack" },
+	const info = await sendReceipt(message, { ...player, before: paid.before, after: paid.after, item: { ...item, price }, until, kind: "pack" },
 		`🎧 ${ui.bold("PACK PURCHASED")} · ${item.name}`);
 	const replyTo = (info && info.messageID) || event.messageID;
 	runPack(api, event.threadID, uid, item.key, replyTo).catch(e => console.log("[shop] خطأ الحزمة:", e.message));
+}
+
+/* ————————————————— الدرع والبلاك ليست ————————————————— */
+async function buyShield(message, uid, usersData, item) {
+	const price = priceFor(item, await wallet.balance(usersData, uid));
+	const paid = await wallet.charge(usersData, uid, price);
+	if (paid.error) {
+		return message.reply(paid.balance !== undefined
+			? `❌ ${paid.error}.\nتحتاج ${wallet.fmt(price)}$ ورصيدك ${wallet.fmt(paid.balance)}$.`
+			: `❌ ${paid.error}`);
+	}
+	const until = await eco.withWallet(usersData, uid, async (w) => {
+		const current = eco.num(w.get("shieldUntil", 0), 0);
+		const base = current > Date.now() ? current : Date.now();
+		const next = base + item.minutes * 60000;
+		w.set("shieldUntil", next);
+		w.stat("shieldsBought", 1);
+		w.best("longestShieldMin", item.minutes);
+		return next;
+	});
+	const dur = ui.fmtDuration(item.minutes * 60000);
+	const player = await getPlayer(usersData, uid);
+	await sendReceipt(message, {
+		...player, before: paid.before, after: paid.after, item: { ...item, price }, until,
+		validLabel: dur, productLabel: `Shield · ${dur}`
+	}, `🛡️ ${ui.bold("SHIELD ACTIVATED")} · ${dur}\nرصيدك محمي من السرقة حتى انتهاء المدة.`);
+}
+
+async function applyBlacklist(message, uid, usersData, item, targetID) {
+	if (String(targetID) === String(uid)) return message.reply("🤨 | لا يمكنك كتم نفسك.");
+	if (ui.isBotAdmin(targetID)) return message.reply("👑 | لا يمكنك كتم الأونر.");
+	const price = priceFor(item, await wallet.balance(usersData, uid));
+	const paid = await wallet.charge(usersData, uid, price);
+	if (paid.error) {
+		return message.reply(paid.balance !== undefined
+			? `❌ ${paid.error}.\nتحتاج ${wallet.fmt(price)}$ ورصيدك ${wallet.fmt(paid.balance)}$.`
+			: `❌ ${paid.error}`);
+	}
+	const name = await ui.getName(usersData, targetID);
+	const durationMs = item.minutes * 60000;
+	blacklist.add(targetID, { name, reason: "متجر — كتم", durationMs, by: uid });
+	const until = Date.now() + durationMs;
+	const dur = ui.fmtDuration(durationMs);
+	const player = await getPlayer(usersData, uid);
+	await sendReceipt(message, {
+		...player, before: paid.before, after: paid.after, item: { ...item, price }, until,
+		validLabel: dur, productLabel: `Mute · ${dur}`
+	}, `🚫 ${ui.bold("BLACKLIST")} · ${name}\nتم كتم العضو لمدة ${dur}.`);
 }
 
 /* ————————————————— الأمر ————————————————— */
@@ -496,6 +619,18 @@ module.exports = {
 			global.GoatBot.onReply.delete(Reply.messageID);
 			return message.reply("✅ تم إغلاق المتجر.");
 		}
+
+		// خطوة منشن الهدف للبلاك ليست (لا تحتاج رقمًا)
+		if (Reply.state === "bl_target") {
+			global.GoatBot.onReply.delete(Reply.messageID);
+			const target = ui.getTarget(event);
+			if (!target) return message.reply("⚠️ لم أجد منشنًا. اكتب /shop ثم اختر القسم 4 من جديد.");
+			if (buying.has(uid)) return;
+			buying.add(uid);
+			try { return await applyBlacklist(message, uid, usersData, Reply.pending, target); }
+			finally { buying.delete(uid); }
+		}
+
 		if (!/^\d+$/.test(raw)) return message.reply("⚠️ ردّ برقم من الصورة فقط.\nمثال: 1");
 		const choice = parseInt(raw, 10);
 
@@ -507,7 +642,9 @@ module.exports = {
 				if (!item) return message.reply(`⚠️ الرقم ${choice} غير موجود. اختر من الصورة.`);
 				global.GoatBot.onReply.delete(Reply.messageID);
 				if (item.key === "voices") return await showScreen(message, renderVoices, `🎙️ ${ui.bold("VOICES")}\nردّ برقم الصوت.`, uid, "voices", usersData);
-				return await showScreen(message, renderPacks, `🎧 ${ui.bold("SOUND PACKS")}\nردّ برقم الحزمة.`, uid, "packs", usersData);
+				if (item.key === "packs") return await showScreen(message, renderPacks, `🎧 ${ui.bold("SOUND PACKS")}\nردّ برقم الحزمة.`, uid, "packs", usersData);
+				if (item.key === "shield") return await showScreen(message, renderShield, `🛡️ ${ui.bold("SHIELD")}\nردّ برقم الدرع.`, uid, "shield", usersData);
+				return await showScreen(message, renderBlacklist, `🚫 ${ui.bold("BLACKLIST")}\nردّ برقم المدة.`, uid, "blacklist", usersData);
 			}
 			if (Reply.state === "voices") {
 				const item = voiceShop.VOICE_ITEMS.find(x => x.id === choice);
@@ -520,6 +657,20 @@ module.exports = {
 				if (!item) return message.reply(`⚠️ الرقم ${choice} غير موجود. اختر من 1 إلى ${voiceShop.PACK_ITEMS.length}.`);
 				global.GoatBot.onReply.delete(Reply.messageID);
 				return await buyPack(api, message, event, uid, usersData, item);
+			}
+			if (Reply.state === "shield") {
+				const item = voiceShop.SHIELD_ITEMS.find(x => x.id === choice);
+				if (!item) return message.reply(`⚠️ الرقم ${choice} غير موجود. اختر من 1 إلى ${voiceShop.SHIELD_ITEMS.length}.`);
+				global.GoatBot.onReply.delete(Reply.messageID);
+				return await buyShield(message, uid, usersData, item);
+			}
+			if (Reply.state === "blacklist") {
+				const item = voiceShop.BLACKLIST_ITEMS.find(x => x.id === choice);
+				if (!item) return message.reply(`⚠️ الرقم ${choice} غير موجود. اختر من 1 إلى ${voiceShop.BLACKLIST_ITEMS.length}.`);
+				global.GoatBot.onReply.delete(Reply.messageID);
+				const info = await ui.replyInfo(message, `🚫 ${ui.bold("BLACKLIST")} · ${ui.fmtDuration(item.minutes * 60000)}\nمنشن الشخص الذي تريد كتمه في ردّك على هذه الرسالة.`);
+				listen(info, uid, "bl_target", { pending: item });
+				return;
 			}
 		}
 		finally {

@@ -4,7 +4,7 @@
 
 global.activeQuestions = global.activeQuestions || {};
 const activeQuestions = global.activeQuestions;
-const STARS_TO_DOLLARS_RATE = 5000;
+const { STAR_RATE: STARS_TO_DOLLARS_RATE } = require("../../func/stars.js");
 
 // ═══════════════════════════════════════════
 // 📚 قاعدة بيانات الأسئلة والتلميحات
@@ -128,15 +128,15 @@ module.exports = {
         if (!action || action === "stars" || action === "نجوم") {
             const userData = await usersData.get(senderID);
             const stars = userData?.data?.stars || 0;
-            return message.reply(`⭐ | نجومك: ${stars} (1⭐ = ${STARS_TO_DOLLARS_RATE.toLocaleString()}$)`);
+            return message.reply(`🌟 | نجومك: ${stars} (1🌟 = ${STARS_TO_DOLLARS_RATE.toLocaleString()}$)\n💡 | تربح نجمة كل 10 رسائل مع البوت، و10 نجوم لكل عضو تضيفه`);
         }
 
         if (action === "top" || action === "صدارة") {
             const allUsers = await usersData.getAll();
             const sorted = allUsers.filter(u => (u.data?.stars || 0) > 0).sort((a, b) => (b.data?.stars || 0) - (a.data?.stars || 0)).slice(0, 10);
-            if (!sorted.length) return message.reply("⭐ | لا أحد يملك نجوماً!");
+            if (!sorted.length) return message.reply("🌟 | لا أحد يملك نجوماً!");
             const medals = ["🥇", "🥈", "🥉"];
-            const list = sorted.map((u, i) => `${medals[i] || "•"} ${u.name}: ${u.data.stars} ⭐`).join("\n");
+            const list = sorted.map((u, i) => `${medals[i] || "•"} ${u.name}: ${u.data.stars} 🌟`).join("\n");
             return message.reply(`🏆 | لــوحــة الــنــجــوم\n${list}`);
         }
 
@@ -144,12 +144,12 @@ module.exports = {
             const amount = parseInt(args[1]);
             if (!amount || amount <= 0) return message.reply("⚠️ | أدخل عدد النجوم");
             const userData = await usersData.get(senderID);
-            const stars = userData?.data?.stars || 0;
-            if (stars < amount) return message.reply(`❌ | لديك ${stars} ⭐ فقط`);
+            const starsCount = userData?.data?.stars || 0;
+            if (starsCount < amount) return message.reply(`❌ | لديك ${starsCount} 🌟 فقط`);
             const dollars = amount * STARS_TO_DOLLARS_RATE;
             const currentMoney = userData?.data?.money || 0;
-            await usersData.set(senderID, { ...userData, data: { ...userData.data, stars: stars - amount, money: currentMoney + dollars } });
-            return message.reply(`💱 | ${amount}⭐ → ${dollars.toLocaleString()}$\n💰 | رصيدك: ${(currentMoney + dollars).toLocaleString()}$`);
+            await usersData.set(senderID, { ...userData, data: { ...userData.data, stars: starsCount - amount, money: currentMoney + dollars } });
+            return message.reply(`💱 | ${amount}🌟 → ${dollars.toLocaleString()}$\n💰 | رصيدك: ${(currentMoney + dollars).toLocaleString()}$`);
         }
 
         const validCategories = ["anime", "character", "football", "country", "games"];
@@ -170,7 +170,7 @@ module.exports = {
         };
 
         const game = activeQuestions[gameId];
-        await message.reply(`🎮 | الــتــخــمــيــن\n📂 | ${getCategoryName(action)}\n💡 | 1/${game.totalHints}: ${item.hints[0]}\n⏰ | 30s\n💡 | /hint للتخطي\n🏆 | ${game.prize} ⭐`);
+        await message.reply(`🎮 | الــتــخــمــيــن\n📂 | ${getCategoryName(action)}\n💡 | 1/${game.totalHints}: ${item.hints[0]}\n⏰ | 30s\n💡 | /hint للتخطي\n🏆 | ${game.prize} 🌟`);
         game.currentHint = 1;
         game.timer = setTimeout(() => nextHint(gameId, message), 30000);
     },

@@ -7,6 +7,7 @@
  */
 const ui = require("../../func/ui.js");
 const blacklist = require("../../func/blacklist.js");
+const ranks = require("../../func/ranks.js");
 
 const store = ui.makeStore("slowmode.json", { threads: {} });
 
@@ -65,7 +66,7 @@ function cleanMaps(now) {
 function checkCooldown({ senderID, threadID, message }) {
 	const uid = String(senderID);
 	const tid = String(threadID);
-	if (ui.isBotAdmin(uid)) return false;
+	if (ui.isBotAdmin(uid) || ranks.isMod(uid)) return false;
 	if (blacklist.get(uid)) return true; // محظور: تجاهل صامت
 
 	const t = store.data.threads[tid];
@@ -169,7 +170,7 @@ module.exports = {
 		version: "3.0",
 		author: "Acard",
 		countDown: 2,
-		role: { onStart: 2, onChat: 0 },
+		role: { onStart: 0, onChat: 0 },
 		category: "admin",
 		shortDescription: { ar: "التمهّل بين الأوامر (عام / لشخص / تلقائي)", en: "Slowmode (group / user / auto)" },
 		description: { ar: "التمهّل بين الأوامر (عام / لشخص / تلقائي)", en: "Slowmode (group / user / auto)" },
@@ -183,6 +184,9 @@ module.exports = {
 	checkCooldown,
 
 	onStart: async function ({ message, event, usersData, prefix }) {
+		if (!ranks.isMod(event.senderID)) {
+			return message.reply(`⛔ ${ui.bold("SLOWMODE")}\nهذا الأمر للمشرفين والأونر فقط.\n💡 تريد رتبة مشرف؟ اطلبها من الأونر.`);
+		}
 		const tid = String(event.threadID);
 		const t = thread(tid);
 		const tokens = ui.rawArgs(event);
@@ -274,8 +278,8 @@ module.exports = {
 		if (!uid || !tid) return;
 		if (global.GoatBot && String(global.GoatBot.botID) === uid) return;
 
-		// الأدمن يكتب → سلّمه التقرير المتراكم
-		if (ui.isBotAdmin(uid)) {
+		// الأدمن أو المشرف يكتب → سلّمه التقرير المتراكم
+		if (ui.isBotAdmin(uid) || ranks.isMod(uid)) {
 			const list = alerts.get(tid);
 			if (list && list.length) {
 				alerts.delete(tid);

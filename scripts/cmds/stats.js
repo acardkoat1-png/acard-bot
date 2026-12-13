@@ -2,6 +2,9 @@ const { createCanvas, loadImage } = require("canvas");
 const axios = require("axios");
 const fs = require("fs-extra");
 const path = require("path");
+const ranks = require("../../func/ranks.js");
+
+const RANK_COLORS = { owner: "#f5c542", mod: "#4fc3f7", member: "#64ffda" };
 
 module.exports = {
   config: {
@@ -21,12 +24,17 @@ module.exports = {
     const name = userData?.name || "مستخدم";
     const money = userData?.data?.money || 100;
     const exp = userData?.data?.exp || 0;
+    const starsCount = userData?.data?.stars || 0;
     const gamesPlayed = userData?.data?.gamesPlayed || 0;
     const gamesWon = userData?.data?.gamesWon || 0;
     const title = userData?.data?.title || "مبتدئ";
     const winRate = gamesPlayed ? Math.round((gamesWon / gamesPlayed) * 100) : 0;
 
-    const W = 700, H = 500;
+    const rankKey = ranks.get(targetID);
+    const rankColor = RANK_COLORS[rankKey] || "#64ffda";
+    const rankMeta = ranks.meta(targetID);
+
+    const W = 700, H = 545;
     const canvas = createCanvas(W, H);
     const ctx = canvas.getContext("2d");
 
@@ -39,18 +47,19 @@ module.exports = {
       const img = await loadImage(Buffer.from(av.data));
       ctx.save(); ctx.beginPath(); ctx.arc(130, 120, 75, 0, Math.PI*2); ctx.clip();
       ctx.drawImage(img, 55, 45, 150, 150); ctx.restore();
-      ctx.strokeStyle = "#64ffda"; ctx.lineWidth = 3;
+      ctx.strokeStyle = rankColor; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(130, 120, 77, 0, Math.PI*2); ctx.stroke();
     } catch (e) {}
 
     ctx.font = "bold 32px Arial"; ctx.fillStyle = "#fff"; ctx.textAlign = "left";
-    ctx.fillText(name, 250, 100);
-    ctx.font = "20px Arial"; ctx.fillStyle = "#64ffda";
-    ctx.fillText(`🏅 ${title}`, 250, 135);
+    ctx.fillText(name, 250, 95);
+    ctx.font = "20px Arial"; ctx.fillStyle = rankColor;
+    ctx.fillText(`${rankMeta.badge} ${rankMeta.label}  •  🏅 ${title}`, 250, 132);
 
     const stats = [
       { label: "💰 الرصيد", value: `${money.toLocaleString()} $` },
-      { label: "⭐ الخبرة", value: `${exp} XP` },
+      { label: "🌟 النجوم", value: `${starsCount}` },
+      { label: "📈 الخبرة", value: `${exp} XP` },
       { label: "🎮 مرات اللعب", value: gamesPlayed },
       { label: "🏆 مرات الفوز", value: gamesWon },
       { label: "📊 نسبة الفوز", value: `${winRate}%` }

@@ -4,6 +4,7 @@
  */
 const ui = require("../../func/ui.js");
 const blacklist = require("../../func/blacklist.js");
+const ranks = require("../../func/ranks.js");
 
 const ADD = ["add", "ban", "اضافه"].map(ui.norm);
 const REMOVE = ["remove", "rm", "del", "delete", "unban", "ازاله", "الغاء", "فك"].map(ui.norm);
@@ -116,7 +117,7 @@ module.exports = {
 		version: "2.0",
 		author: "Acard",
 		countDown: 2,
-		role: 2,
+		role: 0,
 		category: "admin",
 		shortDescription: { ar: "منع مستخدم من استعمال البوت (دائم أو مؤقت)", en: "Blacklist users from the bot" },
 		description: { ar: "منع مستخدم من استعمال البوت (دائم أو مؤقت)", en: "Blacklist users from the bot" },
@@ -128,6 +129,9 @@ module.exports = {
 	},
 
 	onStart: async function ({ message, event, usersData, prefix }) {
+		if (!ranks.isMod(event.senderID)) {
+			return message.reply(`⛔ ${ui.bold("BLACKLIST")}\nهذا الأمر للمشرفين والأونر فقط.\n💡 تريد رتبة مشرف؟ اطلبها من الأونر.`);
+		}
 		const tokens = ui.rawArgs(event);
 		if (!tokens.length) return message.reply(usage(prefix));
 
@@ -150,7 +154,7 @@ module.exports = {
 			if (!uid) {
 				return message.reply(`⚠️ لم أعرف من تريد حظره.\nردّ على رسالته أو اكتب معرّفه.\nمثال: ${prefix}bl add 1000123456789 1h إزعاج`);
 			}
-			if (ui.isBotAdmin(uid)) return message.reply("⛔ لا يمكن حظر أدمن البوت.");
+			if (ranks.isMod(uid)) return message.reply("⛔ لا يمكن حظر الأونر أو أحد المشرفين.");
 			if (global.GoatBot && String(global.GoatBot.botID) === String(uid)) return message.reply("⛔ لا يمكن حظر البوت نفسه.");
 
 			let durationMs = 0;
@@ -182,6 +186,9 @@ module.exports = {
 			if (!uid) return message.reply(`⚠️ حدّد الشخص بالرد على رسالته أو بكتابة معرّفه.\nمثال: ${prefix}bl remove 1000123456789`);
 			const rec = blacklist.get(uid);
 			if (!rec) return message.reply("ℹ️ هذا الشخص ليس في قائمة الحظر.");
+			if (rec.by && ranks.isOwner(rec.by) && !ranks.isOwner(event.senderID)) {
+				return message.reply("⛔ هذا الحظر أضافه الأونر — لا يمكن للمشرف إزالته.");
+			}
 			blacklist.remove(uid);
 			return message.reply(`✅ ${ui.bold("UNBANNED")}\n━━━━━━━━━━━━\n👤 ${rec.name}\n🆔 ${uid}`);
 		}

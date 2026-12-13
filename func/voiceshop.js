@@ -13,7 +13,23 @@ const DURATION_MS = 24 * 3600 * 1000;
 /** أقسام المتجر الرئيسية */
 const SHOP_ITEMS = [
 	{ id: 1, key: "voices", name: "VOICES", emoji: "🎙️", desc: "غيّر صوت البوت معك" },
-	{ id: 2, key: "packs", name: "SOUND PACKS", emoji: "🎧", desc: "حِزم صوتية يرسلها البوت لك" }
+	{ id: 2, key: "packs", name: "SOUND PACKS", emoji: "🎧", desc: "حِزم صوتية يرسلها البوت لك" },
+	{ id: 3, key: "shield", name: "SHIELD", emoji: "🛡️", desc: "احمِ رصيدك من السرقة" },
+	{ id: 4, key: "blacklist", name: "BLACKLIST", emoji: "🚫", desc: "اكتم عضوًا لمدة تختارها" }
+];
+
+/** الدرع: يحمي من السرقة بعدة مستويات ومُدد محدودة (ينتهي فيصبح قابلاً للسرقة مجددًا) */
+const SHIELD_ITEMS = [
+	{ id: 1, key: "shield_s", name: "SHIELD • S", emoji: "🛡️", minutes: 10, price: 5000, pct: 0.02, desc: "حماية من السرقة لمدة 10 دقائق" },
+	{ id: 2, key: "shield_m", name: "SHIELD • M", emoji: "🛡️", minutes: 60, price: 25000, pct: 0.05, desc: "حماية من السرقة لمدة ساعة كاملة" },
+	{ id: 3, key: "shield_l", name: "SHIELD • L", emoji: "🛡️", minutes: 1440, price: 120000, pct: 0.10, desc: "حماية من السرقة ليوم كامل (24 ساعة)" }
+];
+
+/** البلاك ليست الشخصي: اكتم عضوًا لمدة (1 / 5 / 10 دقائق) بأسعار مختلفة */
+const BLACKLIST_ITEMS = [
+	{ id: 1, key: "bl_1", name: "MUTE • 1 min", emoji: "🚫", minutes: 1, price: 3000, pct: 0.02, desc: "اكتم عضوًا لمدة دقيقة واحدة" },
+	{ id: 2, key: "bl_5", name: "MUTE • 5 min", emoji: "🚫", minutes: 5, price: 12000, pct: 0.05, desc: "اكتم عضوًا لمدة 5 دقائق" },
+	{ id: 3, key: "bl_10", name: "MUTE • 10 min", emoji: "🚫", minutes: 10, price: 20000, pct: 0.08, desc: "اكتم عضوًا لمدة 10 دقائق" }
 ];
 
 /** الأصوات: من الأرخص (المجاني) إلى الأغلى */
@@ -96,7 +112,7 @@ function grant(userID, kind, key, expiresAt) {
 }
 
 module.exports = {
-	DURATION_MS, SHOP_ITEMS, VOICE_ITEMS, PACK_ITEMS,
+	DURATION_MS, SHOP_ITEMS, VOICE_ITEMS, PACK_ITEMS, SHIELD_ITEMS, BLACKLIST_ITEMS,
 	activeVoice, voiceExpiry, setVoice, isOwned, grant, packSequence,
 	toLatin: ui.toLatinDigits
 };

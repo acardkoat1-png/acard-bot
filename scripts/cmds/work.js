@@ -13,9 +13,12 @@ module.exports.config = {
 	countDown: 5,
 	role: 0,
 	category: "economy",
-	shortDescription: "اعمل لتكسب مالاً كل ساعتين (دخل ثابت)",
+	shortDescription: "اعمل لتكسب مالاً كل ساعتين (الأجر نسبة من رصيدك)",
 	guide: { ar: "{pn}" }
 };
+
+// الأجر = الحد الأدنى للمهنة، أو نسبة من رصيدك إن كان أكبر (نسبة متغيّرة حسب الرصيد)
+const WORK_PCT = 0.03;
 
 const JOBS = [
 	{ name: "سائق طاكسي", min: 180, max: 420, emoji: "🚕" },
@@ -38,7 +41,8 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 		if (!check.ok) return { wait: check.left, balance: w.money };
 
 		const job = eco.pick(JOBS);
-		let pay = eco.rint(job.min, job.max);
+		const base = eco.rint(job.min, job.max);
+		let pay = Math.max(base, Math.floor(w.money * WORK_PCT));
 		const critical = Math.random() < 0.08;
 		if (critical) pay = Math.floor(pay * 2.5);
 

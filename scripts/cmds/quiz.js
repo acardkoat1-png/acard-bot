@@ -1,4 +1,10 @@
 const axios = require("axios");
+const eco = require("../../func/economy.js");
+
+const WIN_PCT = 0.06;   // ربح 6% من الرصيد
+const LOSE_PCT = 0.03;  // خسارة 3% من الرصيد
+const MIN_WIN = 500;    // حد أدنى للربح
+const MIN_LOSE = 50;    // حد أدنى للخسارة
 
 module.exports.config = {
   name: "quiz",
@@ -90,7 +96,12 @@ module.exports.onStart = async function ({ api, event, usersData }) {
     return api.sendMessage("❌ حدث خطأ. حاول مرة أخرى.", threadID, messageID);
   }
 
-  const msg = `📝 | مــســابــقــة الــمــعــرفــة\n━━━━━━━━━━━━━━━━━━━━━\n\n❓ سؤال:\n${quizData.question}\n\n🔤 اختر الإجابة الصحيحة:\n\n${quizData.options.join("\n")}\n\n━━━━━━━━━━━━━━━━━━━━━\n⏱ | أجب بأحد الحروف: A - B - C - D\n✅ | الإجابة الصحيحة = +500 دولار\n❌ | الإجابة الخاطئة = -50 دولار`;
+  // الجائزة والغرامة نسبة من الرصيد (نسبة متغيّرة حسب الرصيد)
+  const balance = await eco.withWallet(usersData, senderID, async w => w.money);
+  const winAmount = Math.max(MIN_WIN, Math.floor(balance * WIN_PCT));
+  const loseAmount = Math.max(MIN_LOSE, Math.floor(balance * LOSE_PCT));
+
+  const msg = `📝 | مــســابــقــة الــمــعــرفــة\n━━━━━━━━━━━━━━━━━━━━━\n\n❓ سؤال:\n${quizData.question}\n\n🔤 اختر الإجابة الصحيحة:\n\n${quizData.options.join("\n")}\n\n━━━━━━━━━━━━━━━━━━━━━\n⏱ | أجب بأحد الحروف: A - B - C - D\n✅ | الإجابة الصحيحة = +${eco.fmt(winAmount)} دولار\n❌ | الإجابة الخاطئة = -${eco.fmt(loseAmount)} دولار`;
 
   api.sendMessage(msg, threadID, (err, info) => {
     if (err) return;
@@ -98,6 +109,8 @@ module.exports.onStart = async function ({ api, event, usersData }) {
       commandName: "quiz",
       messageID: info.messageID,
       answer: quizData.answer,
+      winAmount,
+      loseAmount,
       senderID
     });
 
@@ -113,7 +126,9 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 
 module.exports.onReply = async function ({ api, event, usersData, Reply }) {
   const { senderID, threadID, messageID, body } = event;
-  const { answer } = Reply;
+  const { answer, winAmount, loseAmount } = Reply;
+  const safeWin = Number(winAmount) || MIN_WIN;
+  const safeLose = Number(loseAmount) || MIN_LOSE;
 
   const userAnswer = body.trim();
 
@@ -133,21 +148,23 @@ module.exports.onReply = async function ({ api, event, usersData, Reply }) {
 
   global.GoatBot.onReply.delete(Reply.messageID);
 
-  const userData = await usersData.get(senderID);
-  let balance = userData?.data?.money ?? 100;
+  const isWin = normalizedAnswer === answer;
+  const result = await eco.withWallet(usersData, senderID, async w => {
+    const before = w.money;
+    w.add(isWin ? safeWin : -safeLose);
+    w.recordGame("quiz", isWin);
+    if (isWin) w.best("biggestWin", safeWin);
+    return { credited: Math.abs(w.money - before), balance: w.money };
+  });
 
-  if (normalizedAnswer === answer) {
-    balance += 500;
-    await usersData.set(senderID, { data: { ...userData.data, money: balance } });
+  if (isWin) {
     return api.sendMessage(
-      `✅ | إجــابــة صــحــيــحــة!\n━━━━━━━━━━━━━━━━━\n🎯 | الإجابة الصحيحة: ${answer}\n💰 | ربحت: +500 دولار\n💳 | رصيدك الحالي: ${balance} دولار`,
+      `✅ | إجــابــة صــحــيــحــة!\n━━━━━━━━━━━━━━━━━\n🎯 | الإجابة الصحيحة: ${answer}\n💰 | ربحت: +${eco.fmt(result.credited)} دولار\n💳 | رصيدك الحالي: ${eco.fmt(result.balance)} دولار`,
       threadID, messageID
     );
   } else {
-    balance = Math.max(0, balance - 50);
-    await usersData.set(senderID, { data: { ...userData.data, money: balance } });
     return api.sendMessage(
-      `❌ | إجــابــة خــاطــئــة!\n━━━━━━━━━━━━━━━━━\n🎯 | الإجابة الصحيحة: ${answer}\n💸 | خسرت: -50 دولار\n💳 | رصيدك الحالي: ${balance} دولار`,
+      `❌ | إجــابــة خــاطــئــة!\n━━━━━━━━━━━━━━━━━\n🎯 | الإجابة الصحيحة: ${answer}\n💸 | خسرت: -${eco.fmt(result.credited)} دولار\n💳 | رصيدك الحالي: ${eco.fmt(result.balance)} دولار`,
       threadID, messageID
     );
   }

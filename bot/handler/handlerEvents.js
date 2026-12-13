@@ -1,4 +1,7 @@
 const fs = require("fs-extra");
+const stars = require("../../func/stars.js");
+const ranks = require("../../func/ranks.js");
+const blacklistLib = require("../../func/blacklist.js");
 const nullAndUndefined = [undefined, null];
 const activeGames = {};
 // حالة اللعب في الذاكرة (تُفقد عند إعادة تشغيل البوت — سجلات الألعاب الجارية)
@@ -237,6 +240,18 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 			const args = body.split(/ +/);
 			const allOnChat = GoatBot.onChat || [];
 
+			// 🌟 نظام النجوم: كل 10 رسائل = نجمة (نادرة) — لا تُحتسب للمحظور/المكتوم/البوت
+			try {
+				const isBot = global.GoatBot && String(global.GoatBot.botID) === String(senderID);
+				const isMuted = Number((userData && userData.data && userData.data.muteUntil) || 0) > Date.now();
+				if (senderID && !isBot && !isMuted && !blacklistLib.get(senderID)) {
+					await stars.tick(usersData, senderID, ranks.get(senderID));
+				}
+			}
+			catch (err) {
+				log.err("onChat", "Star tick failed", err);
+			}
+
 			// ————— تشغيل أوامر onChat (كانت معطّلة بالكامل: rank / rankup / autoreact / badwords ...) —————
 			for (const key of allOnChat) {
 				const command = GoatBot.commands.get(key);
@@ -261,10 +276,10 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 					const game = aq[gameId];
 					if (game.threadID === threadID && body.trim().toLowerCase() === game.answer.toLowerCase()) {
 						clearTimeout(game.timer);
-						const winnerData = await usersData.get(senderID);
-						const stars = (winnerData?.data?.stars || 0) + (game.prize || game.totalHints * 2);
-						await usersData.set(senderID, { ...winnerData, data: { ...winnerData.data, stars } });
-						await message.reply(`🎉 | ${winnerData?.name || "لاعب"} ربح ${game.prize || game.totalHints * 2} ⭐! الإجابة: ${game.answer}`);
+						const prize = game.prize || game.totalHints * 2;
+						const newStars = await stars.addStars(usersData, senderID, prize);
+						const winnerName = (await usersData.getName(senderID)) || "لاعب";
+						await message.reply(`🎉 | ${winnerName} ربح ${prize} 🌟!\n💭 | الإجابة: ${game.answer}\n⭐ | مجموع نجومه: ${newStars}`);
 						delete aq[gameId];
 						return;
 					}
@@ -325,6 +340,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 
 		async function onReply() {
 			if (!event.messageReply) return;
+			if (senderID && blacklistLib.get(senderID)) return; // المحظور شخصياً لا يستخدم الردود (ألعاب/تخمين)
 			const { onReply } = GoatBot;
 			const Reply = onReply.get(event.messageReply.messageID);
 			if (!Reply) return;
@@ -375,6 +391,7 @@ module.exports = function (api, threadModel, userModel, dashBoardModel, globalMo
 		}
 
 		async function onReaction() {
+			if (senderID && blacklistLib.get(senderID)) return; // المحظور شخصياً لا يستخدم التفاعلات
 			const { onReaction } = GoatBot;
 			const Reaction = onReaction.get(messageID);
 			if (!Reaction) return;

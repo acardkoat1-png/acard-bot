@@ -13,10 +13,12 @@ module.exports.config = {
 	countDown: 5,
 	role: 0,
 	category: "economy",
-	shortDescription: "مكافأتك اليومية — كل يوم متتالٍ يزيد الجائزة",
+	shortDescription: "مكافأتك اليومية — كل يوم متتالٍ يزيد الجائزة (ونسبة من رصيدك)",
 	guide: { ar: "{pn}" }
 };
 
+// المكافأة = الأساس حسب السلسلة، أو نسبة من رصيدك إن كان أكبر (نسبة متغيّرة حسب الرصيد)
+const DAILY_PCT = 0.04;
 const REWARDS = [400, 700, 1000, 1400, 1800, 2300, 3000];
 const COOLDOWN = 22 * 60 * 60 * 1000;
 const STREAK_WINDOW = 48 * 60 * 60 * 1000;
@@ -38,7 +40,8 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 		else streak = 1;
 		if (streak > 7) streak = 7;
 
-		const reward = REWARDS[streak - 1];
+		const base = REWARDS[streak - 1];
+		const reward = Math.max(base, Math.floor(w.money * DAILY_PCT));
 		w.add(reward);
 		w.set("lastDaily", now);
 		w.set("dailyStreak", streak);
@@ -58,7 +61,7 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 	}
 
 	const nextDay = Math.min(result.streak + 1, 7);
-	const nextReward = REWARDS[nextDay - 1];
+	const nextReward = Math.max(REWARDS[nextDay - 1], Math.floor(result.balance * DAILY_PCT));
 	const chest = result.streak === 7 ? "\n👑 | أكملت أسبوعاً كاملاً! جائزة قصوى" : "";
 
 	return api.sendMessage(
