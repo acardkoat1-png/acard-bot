@@ -29,11 +29,7 @@ exports.onChat = async function({event: z, api: y}){
 
   if(fork){
     y.sendMessage(
-`🔗 رابط مستودع GitHub:
-https://github.com/EryXenX/GOAT-MESSENGER.git
-
-🎬 شرح التثبيت👇🏼
-https://youtu.be/gPf_BFhQz_w?si=T1N6sB2DefeTGq2R`,
+`اش بغيتي تصنع اولد القحبة`,
       t,
       z.messageID
     );
