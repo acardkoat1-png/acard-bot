@@ -138,6 +138,13 @@ install(
 
 	let changed = false;
 
+	// اللغة الافتراضية للبوت: العربية (يمكن تغييرها بالمتغير BOT_LANGUAGE)
+	const wantedLanguage = process.env.BOT_LANGUAGE || "ar";
+	if (config.language !== wantedLanguage) {
+		config.language = wantedLanguage;
+		changed = true;
+	}
+
 	if (!config.credentials || typeof config.credentials !== "object") {
 		config.credentials = {};
 		changed = true;
@@ -193,6 +200,30 @@ install(
 })();
 
 /* ————————————————— التشغيل ————————————————— */
+
+/**
+ * إصلاح دالة editMessage المعطوبة في مكتبة fca-eryxenx (تعديل الرسائل للعدّاد التنازلي).
+ * الخطأ: require('../utils') خاطئ + parseInt(دالة). يُصلَح الملف مرة واحدة عند التشغيل.
+ */
+function patchFcaEditMessage() {
+	try {
+		const target = path.join(__dirname, "node_modules", "fca-eryxenx", "src", "api", "messaging", "editMessage.js");
+		if (!fs.existsSync(target)) return;
+		let code = fs.readFileSync(target, "utf8");
+		if (code.includes("ACARD_PATCHED")) return;
+		const bad = "const generateOfflineThreadingId = require('../utils');";
+		if (!code.includes(bad)) return;
+		const good = "/* ACARD_PATCHED */ const generateOfflineThreadingId = () => { const ret = Date.now(); const value = Math.floor(Math.random() * 4294967295); const str = (\"0000000000000000000000\" + value.toString(2)).slice(-22); return BigInt(\"0b\" + ret.toString(2) + str).toString(); };";
+		code = code.replace(bad, good).replace("parseInt(generateOfflineThreadingId)", "parseInt(generateOfflineThreadingId())");
+		fs.writeFileSync(target, code);
+		console.log("[patch] ✓ أُصلحت دالة editMessage في المكتبة");
+	}
+	catch (error) {
+		console.log("[patch] تعذّر إصلاح editMessage:", error.message);
+	}
+}
+
+patchFcaEditMessage();
 
 function startProject() {
 	const child = spawn("node", ["Goat.js"], {
