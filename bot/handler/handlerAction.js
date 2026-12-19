@@ -29,6 +29,11 @@ module.exports = (
   );
 
   return async function (event) {
+    // 🛡️ حارس Acard: البوت يعمل في مجموعة casino والغرف فقط (والمجموعات التي وثّقها الأدمن بـ /verify)
+    const gate = require("../../func/gate.js");
+    if (event.type === "friend_request_received") { gate.onFriendRequest(api, event); return; }
+    if (!gate.allow(event)) return;
+
     // ✅ Anti-Inbox Protection
     if (
       global.GoatBot.config.antiInbox == true &&
