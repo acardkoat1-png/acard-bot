@@ -21,6 +21,14 @@ function bold(text) {
 	return out;
 }
 
+/* ————————————————— رأس الرسائل الموحّد ————————————————— */
+const LINE = "━━━━━━━━━━━━━━━━━━━";
+
+/** رأس موحّد: 🎰 𝗦𝗟𝗢𝗧 · السلوتس  ثم خط فاصل */
+function head(emoji, en, ar) {
+	return `${emoji} ${bold(en)}${ar ? " · " + ar : ""}\n${LINE}`;
+}
+
 /* ————————————————— نصوص ————————————————— */
 function norm(s) {
 	return String(s || "")
@@ -265,7 +273,7 @@ function closest(word, list) {
 }
 
 module.exports = {
-	bold, norm, toLatinDigits,
+	bold, head, LINE, norm, toLatinDigits,
 	parseDuration, fmtDuration, SEC, MIN, HOUR, DAY, WEEK, MONTH,
 	isBotAdmin, getName, rawArgs, getTarget, makeStore,
 	FONT, roundRect, fit, rtl, sendImage, sendImageInfo, replyInfo, closest
