@@ -7,6 +7,7 @@
  */
 
 const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
 
 module.exports.config = {
 	name: "mines",
@@ -55,7 +56,7 @@ function cashValue(session) {
 function boardText(session) {
 	const picks = session.opened.size;
 	return (
-		`💣 | حقل الألغام\n━━━━━━━━━━━━━━━━━━━\n` +
+		`${ui.head("💣", "MINES", "حقل الألغام")}\n` +
 		`${makeBoard(session, false)}\n` +
 		`━━━━━━━━━━━━━━━━━━━\n` +
 		`🎯 | الخانات المفتوحة: ${picks}/${SAFE_CELLS}\n` +
@@ -104,7 +105,7 @@ module.exports.onStart = async function ({ api, event, args, usersData }) {
 
 	if (parsed === null) {
 		return api.sendMessage(
-			`💣 | حقل الألغام\n━━━━━━━━━━━━━━━━━━━\n` +
+			`${ui.head("💣", "MINES", "حقل الألغام")}\n` +
 			`📌 | الاستخدام: mines <المبلغ>\n` +
 			`🕹 | 25 خانة فيها 6 ألغام — كل خانة آمنة ترفع ربحك\n` +
 			`💰 | اسحب أرباحك في أي وقت قبل أن تنفجر\n` +
@@ -160,7 +161,7 @@ module.exports.onStart = async function ({ api, event, args, usersData }) {
 			return w.money;
 		}).then((balance) => {
 			api.sendMessage(
-				`⏳ | انتهى وقت الجولة — تم السحب تلقائياً\n━━━━━━━━━━━━━━━━━━━\n` +
+				`${ui.head("⏳", "TIME UP", "انتهى وقت الجولة — تم السحب تلقائيا")}\n` +
 				`💰 | ${net >= 0 ? "+" : ""}${eco.fmt(net)}$\n` +
 				eco.balanceLine(balance),
 				targetThread
@@ -203,7 +204,7 @@ module.exports.onReply = async function ({ api, event, usersData, Reply }) {
 		});
 
 		return api.sendMessage(
-			`💰 | سحبت أرباحك بنجاح!\n━━━━━━━━━━━━━━━━━━━\n` +
+			`${ui.head("💰", "CASHOUT", "سحبت أرباحك بنجاح")}\n` +
 			`🎯 | الخانات المفتوحة: ${picks}\n` +
 			`📈 | المضاعف: ${eco.minesMultiplier(picks).toFixed(2)}x\n` +
 			`💵 | ${net >= 0 ? "+" : ""}${eco.fmt(net)}$\n` +
@@ -235,7 +236,7 @@ module.exports.onReply = async function ({ api, event, usersData, Reply }) {
 		});
 
 		return api.sendMessage(
-			`💥 | انفجرت! ضاعت الجولة\n━━━━━━━━━━━━━━━━━━━\n` +
+			`${ui.head("💥", "BOOM", "انفجرت! ضاعت الجولة")}\n` +
 			`${board}\n` +
 			`━━━━━━━━━━━━━━━━━━━\n` +
 			`💸 | -${eco.fmt(bet)}$\n` +

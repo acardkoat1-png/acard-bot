@@ -4,7 +4,7 @@
 
 global.activeQuestions = global.activeQuestions || {};
 const activeQuestions = global.activeQuestions;
-const { STAR_RATE: STARS_TO_DOLLARS_RATE } = require("../../func/stars.js");
+const { STAR_RATE: STARS_TO_DOLLARS_RATE, DAILY_CONVERT_LIMIT } = require("../../func/stars.js");
 
 // ═══════════════════════════════════════════
 // 📚 قاعدة بيانات الأسئلة والتلميحات
@@ -142,14 +142,25 @@ module.exports = {
 
         if (action === "convert" || action === "تحويل") {
             const amount = parseInt(args[1]);
-            if (!amount || amount <= 0) return message.reply("⚠️ | أدخل عدد النجوم");
-            const userData = await usersData.get(senderID);
-            const starsCount = userData?.data?.stars || 0;
-            if (starsCount < amount) return message.reply(`❌ | لديك ${starsCount} 🌟 فقط`);
-            const dollars = amount * STARS_TO_DOLLARS_RATE;
-            const currentMoney = userData?.data?.money || 0;
-            await usersData.set(senderID, { ...userData, data: { ...userData.data, stars: starsCount - amount, money: currentMoney + dollars } });
-            return message.reply(`💱 | ${amount}🌟 → ${dollars.toLocaleString()}$\n💰 | رصيدك: ${(currentMoney + dollars).toLocaleString()}$`);
+            if (!amount || amount <= 0) return message.reply("⚠️ أدخل عدد النجوم.\nمثال: q convert 5");
+            const eco = require("../../func/economy.js");
+            const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Casablanca", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+            const res = await eco.withWallet(usersData, senderID, async (w) => {
+                const starsNow = Number(w.data.stars) || 0;
+                if (starsNow < amount) return { error: `لديك ${starsNow} 🌟 فقط` };
+                const conv = w.data.starConv && typeof w.data.starConv === "object" ? w.data.starConv : {};
+                const doneToday = conv.day === today ? Number(conv.n) || 0 : 0;
+                if (doneToday + amount > DAILY_CONVERT_LIMIT) {
+                    return { error: `الحد اليومي للتحويل ${DAILY_CONVERT_LIMIT} 🌟 (حوّلت اليوم ${doneToday})` };
+                }
+                w.set("stars", starsNow - amount);
+                w.set("starConv", { day: today, n: doneToday + amount });
+                const before = w.money;
+                w.add(amount * STARS_TO_DOLLARS_RATE);
+                return { dollars: w.money - before, balance: w.money };
+            });
+            if (res.error) return message.reply(`❌ | ${res.error}`);
+            return message.reply(`💱 | ${amount}🌟 → ${res.dollars.toLocaleString()}$\n💰 | رصيدك: ${res.balance.toLocaleString()}$`);
         }
 
         const validCategories = ["anime", "character", "football", "country", "games"];

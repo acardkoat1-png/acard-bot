@@ -1,25 +1,35 @@
-const axios = require("axios");
-const eco = require("../../func/economy.js");
+/**
+ * /quiz — مسابقة المعرفة
+ * مسار الملف: scripts/cmds/quiz.js
+ * جوائز صغيرة: +120$ للصحيحة (حتى 6 مرات يوميًا) و -60$ للخاطئة، وانتظار دقيقتين بين كل سؤالين.
+ */
 
-const WIN_PCT = 0.06;   // ربح 6% من الرصيد
-const LOSE_PCT = 0.03;  // خسارة 3% من الرصيد
-const MIN_WIN = 500;    // حد أدنى للربح
-const MIN_LOSE = 50;    // حد أدنى للخسارة
+const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
 
 module.exports.config = {
-  name: "quiz",
-  version: "3.0",
-  author: "Acard",
-  role: 0,
-  category: "economy",
-  countDown: 10,
-  shortDescription: "مسابقة أسئلة عربية - اربح عملات",
-  guide: "{prefix}quiz"
+	name: "quiz",
+	version: "4.0",
+	author: "Acard",
+	role: 0,
+	category: "economy",
+	countDown: 10,
+	shortDescription: "مسابقة أسئلة عربية: اربح عملات",
+	guide: { ar: "{pn}\n   أجب بالرد على السؤال بأحد الحروف: أ ب ج د" }
 };
 
-const usedQuestions = new Map();
+const REWARD = 120;
+const PENALTY = 60;
+const DAILY_REWARDS = 6;
+const COOLDOWN = 2 * 60 * 1000;
 
-// 🎯 أسئلة عربية متنوعة (ثقافة، تاريخ، علوم، جغرافيا، دين)
+const usedQuestions = new Map();
+const settled = new Set();
+
+function dayKey() {
+	return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Casablanca", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+
 const arabicQuestions = [
   // ثقافة وتاريخ
   { question: "ما هي عاصمة المملكة العربية السعودية؟", options: ["أ. الرياض", "ب. جدة", "ج. مكة المكرمة", "د. الدمام"], answer: "أ" },
@@ -65,107 +75,94 @@ const arabicQuestions = [
   { question: "في أي عام سقطت الأندلس؟", options: ["أ. 1453", "ب. 1492", "ج. 1517", "د. 1258"], answer: "ب" },
 ];
 
-module.exports.onStart = async function ({ api, event, usersData }) {
-  const { senderID, threadID, messageID } = event;
+module.exports.onStart = async function ({ api, event, usersData, message }) {
+	const { senderID, threadID, messageID } = event;
 
-  // اختيار سؤال عربي عشوائي
-  const used = usedQuestions.get(senderID) || new Set();
-  
-  let quizData = null;
-  
-  // محاولة اختيار سؤال غير مستخدم
-  const availableQuestions = arabicQuestions.filter(q => !used.has(q.question));
-  
-  if (availableQuestions.length > 0) {
-    quizData = availableQuestions[Math.floor(Math.random() * availableQuestions.length)];
-    used.add(quizData.question);
-  } else {
-    // إذا تم استخدام كل الأسئلة، نعيد التعيين
-    used.clear();
-    quizData = arabicQuestions[Math.floor(Math.random() * arabicQuestions.length)];
-    used.add(quizData.question);
-  }
-  
-  if (used.size > 100) {
-    const first = used.values().next().value;
-    used.delete(first);
-  }
-  usedQuestions.set(senderID, used);
+	const gate = await eco.withWallet(usersData, senderID, async (w) => {
+		const cd = w.cooldown("quiz", COOLDOWN);
+		if (!cd.ok) return { wait: cd.left };
+		w.mark("quiz");
+		return { ok: true };
+	});
+	if (gate.wait) {
+		return api.sendMessage(`${ui.head("📝", "QUIZ", "المسابقة")}\n⏳ السؤال التالي بعد ${eco.timeLeft(gate.wait)}`, threadID, messageID);
+	}
 
-  if (!quizData) {
-    return api.sendMessage("❌ حدث خطأ. حاول مرة أخرى.", threadID, messageID);
-  }
+	const used = usedQuestions.get(senderID) || new Set();
+	let pool = arabicQuestions.filter(q => !used.has(q.question));
+	if (!pool.length) { used.clear(); pool = arabicQuestions; }
+	const quizData = pool[Math.floor(Math.random() * pool.length)];
+	used.add(quizData.question);
+	if (used.size > 100) used.delete(used.values().next().value);
+	usedQuestions.set(senderID, used);
 
-  // الجائزة والغرامة نسبة من الرصيد (نسبة متغيّرة حسب الرصيد)
-  const balance = await eco.withWallet(usersData, senderID, async w => w.money);
-  const winAmount = Math.max(MIN_WIN, Math.floor(balance * WIN_PCT));
-  const loseAmount = Math.max(MIN_LOSE, Math.floor(balance * LOSE_PCT));
+	const text =
+		`${ui.head("📝", "QUIZ", "المسابقة")}\n` +
+		`❓ ${quizData.question}\n\n` +
+		`${quizData.options.join("\n")}\n` +
+		`${ui.LINE}\n` +
+		`↩️ أجب بالرد على هذه الرسالة: أ · ب · ج · د\n` +
+		`💰 صحيحة: +${REWARD}$  ·  خاطئة: -${PENALTY}$  ·  ⏱ دقيقة واحدة`;
 
-  const msg = `📝 | مــســابــقــة الــمــعــرفــة\n━━━━━━━━━━━━━━━━━━━━━\n\n❓ سؤال:\n${quizData.question}\n\n🔤 اختر الإجابة الصحيحة:\n\n${quizData.options.join("\n")}\n\n━━━━━━━━━━━━━━━━━━━━━\n⏱ | أجب بأحد الحروف: A - B - C - D\n✅ | الإجابة الصحيحة = +${eco.fmt(winAmount)} دولار\n❌ | الإجابة الخاطئة = -${eco.fmt(loseAmount)} دولار`;
+	const info = await ui.replyInfo(message, text);
+	if (!info || !info.messageID) return;
 
-  api.sendMessage(msg, threadID, (err, info) => {
-    if (err) return;
-    global.GoatBot.onReply.set(info.messageID, {
-      commandName: "quiz",
-      messageID: info.messageID,
-      answer: quizData.answer,
-      winAmount,
-      loseAmount,
-      senderID
-    });
+	global.GoatBot.onReply.set(info.messageID, {
+		commandName: "quiz", messageID: info.messageID, answer: quizData.answer, author: String(senderID)
+	});
 
-    // المهلة 60 ثانية
-    setTimeout(() => {
-      if (global.GoatBot.onReply.has(info.messageID)) {
-        global.GoatBot.onReply.delete(info.messageID);
-        api.sendMessage("⏰ | انتهى الوقت! لم يجب أحد.", threadID, info.messageID);
-      }
-    }, 60000);
-  }, messageID);
+	setTimeout(() => {
+		if (settled.has(info.messageID) || !global.GoatBot.onReply.has(info.messageID)) return;
+		settled.add(info.messageID);
+		global.GoatBot.onReply.delete(info.messageID);
+		api.sendMessage("⏰ انتهى الوقت! لم تتم الإجابة.", threadID, info.messageID);
+	}, 60000);
 };
 
 module.exports.onReply = async function ({ api, event, usersData, Reply }) {
-  const { senderID, threadID, messageID, body } = event;
-  const { answer, winAmount, loseAmount } = Reply;
-  const safeWin = Number(winAmount) || MIN_WIN;
-  const safeLose = Number(loseAmount) || MIN_LOSE;
+	const { senderID, threadID, messageID, body } = event;
+	if (String(senderID) !== String(Reply.author)) return;
+	if (settled.has(Reply.messageID)) return;
 
-  const userAnswer = body.trim();
+	const map = { "أ": "أ", "ا": "أ", "a": "أ", "A": "أ", "ب": "ب", "b": "ب", "B": "ب", "ج": "ج", "c": "ج", "C": "ج", "د": "د", "d": "د", "D": "د" };
+	const choice = map[String(body || "").trim()];
+	if (!choice) return api.sendMessage("⚠️ أجب بأحد الحروف: أ · ب · ج · د", threadID, messageID);
 
-  // قبول الإجابة بالعربي أو الإنجليزي
-  const validAnswers = ["أ", "ب", "ج", "د", "ا", "A", "B", "C", "D", "a", "b", "c", "d"];
-  if (!validAnswers.includes(userAnswer)) {
-    return api.sendMessage("⚠ | يرجى الرد بأحد الحروف: A - B - C - D", threadID, messageID);
-  }
+	settled.add(Reply.messageID);
+	global.GoatBot.onReply.delete(Reply.messageID);
 
-  // توحيد الإجابة
-  const normalizedAnswer = 
-    userAnswer === "A" || userAnswer === "a" ? "أ" :
-    userAnswer === "B" || userAnswer === "b" ? "ب" :
-    userAnswer === "C" || userAnswer === "c" ? "ج" :
-    userAnswer === "D" || userAnswer === "d" ? "د" :
-    userAnswer === "ا" ? "أ" : userAnswer;
+	const correct = choice === Reply.answer;
+	const res = await eco.withWallet(usersData, senderID, async (w) => {
+		const today = dayKey();
+		const q = w.data.quiz && typeof w.data.quiz === "object" ? w.data.quiz : {};
+		const wins = q.day === today ? Number(q.wins) || 0 : 0;
 
-  global.GoatBot.onReply.delete(Reply.messageID);
+		if (correct) {
+			if (wins >= DAILY_REWARDS) {
+				w.recordGame("quiz", true);
+				return { capped: true, delta: 0, balance: w.money };
+			}
+			w.set("quiz", { day: today, wins: wins + 1 });
+			w.add(REWARD);
+			w.recordGame("quiz", true);
+			return { delta: REWARD, balance: w.money, left: DAILY_REWARDS - wins - 1 };
+		}
+		const loss = Math.min(w.money, PENALTY);
+		w.add(-loss);
+		w.recordGame("quiz", false);
+		return { delta: -loss, balance: w.money };
+	});
 
-  const isWin = normalizedAnswer === answer;
-  const result = await eco.withWallet(usersData, senderID, async w => {
-    const before = w.money;
-    w.add(isWin ? safeWin : -safeLose);
-    w.recordGame("quiz", isWin);
-    if (isWin) w.best("biggestWin", safeWin);
-    return { credited: Math.abs(w.money - before), balance: w.money };
-  });
-
-  if (isWin) {
-    return api.sendMessage(
-      `✅ | إجــابــة صــحــيــحــة!\n━━━━━━━━━━━━━━━━━\n🎯 | الإجابة الصحيحة: ${answer}\n💰 | ربحت: +${eco.fmt(result.credited)} دولار\n💳 | رصيدك الحالي: ${eco.fmt(result.balance)} دولار`,
-      threadID, messageID
-    );
-  } else {
-    return api.sendMessage(
-      `❌ | إجــابــة خــاطــئــة!\n━━━━━━━━━━━━━━━━━\n🎯 | الإجابة الصحيحة: ${answer}\n💸 | خسرت: -${eco.fmt(result.credited)} دولار\n💳 | رصيدك الحالي: ${eco.fmt(result.balance)} دولار`,
-      threadID, messageID
-    );
-  }
+	if (correct) {
+		return api.sendMessage(
+			`✅ ${ui.bold("CORRECT")}\n🎯 الإجابة الصحيحة: ${Reply.answer}\n` +
+			(res.capped ? `🔒 وصلت حد الجوائز اليومي (${DAILY_REWARDS})، عد غدًا.\n` : `💰 +${res.delta}$ (متبقي اليوم: ${res.left})\n`) +
+			eco.balanceLine(res.balance),
+			threadID, messageID
+		);
+	}
+	return api.sendMessage(
+		`❌ ${ui.bold("WRONG")}\n🎯 الإجابة الصحيحة: ${Reply.answer}\n💸 ${res.delta}$\n${eco.balanceLine(res.balance)}`,
+		threadID, messageID
+	);
 };

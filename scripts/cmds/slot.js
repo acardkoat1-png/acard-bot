@@ -1,49 +1,78 @@
+/**
+ * /slot — السلوتس (3 بكرات)
+ * مسار الملف: scripts/cmds/slot.js
+ * مردود اللعبة المتوقع ≈ 93% (لا يمكن ربح المال بلا نهاية) — المحفظة آمنة ضد الضغط المتزامن.
+ */
+
+const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
+
 module.exports.config = {
-  name: "slot",
-  version: "4.0",
-  author: "Acard",
-  role: 0,
-  category: "economy",
-  shortDescription: "لعبة السلوتس - مضاعفات متوازنة"
+	name: "slot",
+	aliases: ["سلوت", "سلوتس"],
+	version: "5.0",
+	author: "Acard",
+	countDown: 6,
+	role: 0,
+	category: "economy",
+	shortDescription: "السلوتس: ثلاث بكرات ومردود عادل 93%",
+	guide: { ar: "{pn} <المبلغ>\n   مثال: {pn} 500\n   {pn} all — تراهن بأقصى مبلغ مسموح" }
 };
 
 module.exports.onStart = async function ({ api, event, args, usersData }) {
-  const { senderID, threadID, messageID } = event;
-  const bet = parseInt(args[0]);
-  if (!bet || bet <= 0) return api.sendMessage("❌ | أدخل مبلغ رهان", threadID, messageID);
+	const { senderID, threadID, messageID } = event;
+	const parsed = eco.parseAmount(args[0]);
 
-  const userData = await usersData.get(senderID);
-  let balance = userData?.data?.money ?? 100;
-  if (balance < bet) return api.sendMessage("❌ | رصيدك غير كاف!", threadID, messageID);
+	if (parsed === null) {
+		return api.sendMessage(
+			`${ui.head("🎰", "SLOT", "السلوتس")}\n` +
+			`📌 الاستخدام: slot <المبلغ>\n` +
+			`💡 الحد الأدنى ${eco.MIN_BET}$ — أقصى رهان 20% من رصيدك\n` +
+			`🍒🍒 = x1.2  ·  🍒🍒🍒 = x4  ·  7️⃣7️⃣7️⃣ = x60\n` +
+			`🎲 مثال: slot 500`,
+			threadID, messageID
+		);
+	}
 
-  let multiplier;
-  if (balance < 10000) multiplier = 3;
-  else if (balance < 100000) multiplier = 2;
-  else multiplier = 1;
+	const result = await eco.withWallet(usersData, senderID, async (w) => {
+		const maxBet = Math.max(eco.MIN_BET, Math.floor(w.money * 0.2));
+		const bet = parsed === "all" ? maxBet : parsed;
 
-  const symbols = ["🍎", "🍌", "🍒", "⭐", "7️⃣"];
-  const win = Math.random() * 100 < 60;
-  let slot1, slot2, slot3;
-  const winAmount = bet * multiplier;
+		if (bet < eco.MIN_BET) return { error: `الحد الأدنى للرهان هو ${eco.MIN_BET}$` };
+		if (bet > maxBet) return { error: `أقصى رهان مسموح: ${eco.fmt(maxBet)}$ (20% من رصيدك)` };
+		if (w.money < bet) return { error: "رصيدك غير كافٍ لهذا الرهان" };
 
-  if (win) {
-    slot1 = slot2 = slot3 = symbols[Math.floor(Math.random() * symbols.length)];
-    balance += winAmount;
-  } else {
-    do { slot1 = symbols[Math.floor(Math.random() * symbols.length)]; slot2 = symbols[Math.floor(Math.random() * symbols.length)]; slot3 = symbols[Math.floor(Math.random() * symbols.length)]; } while (slot1 === slot2 && slot2 === slot3);
-    balance -= bet;
-  }
+		const spin = eco.spinSlot();
+		const payout = Math.floor(bet * spin.multiplier);
+		const net = payout - bet;
 
-  const gamesPlayed = (userData?.data?.gamesPlayed || 0) + 1;
-  const gamesWon = (userData?.data?.gamesWon || 0) + (win ? 1 : 0);
+		w.add(net);
+		w.recordGame("slot", net > 0);
+		if (net > 0) w.best("biggestWin", net);
+		if (spin.multiplier >= 12) w.stat("bigWins", 1);
 
-  await usersData.set(senderID, {
-    ...userData,
-    data: { ...userData.data, money: balance, gamesPlayed, gamesWon }
-  });
+		return { bet, spin, net, balance: w.money };
+	});
 
-  const msg = win
-    ? `🎰 | ${slot1} ${slot2} ${slot3}\n🏆 | ربحت ${winAmount}$ (${multiplier}x)\n💳 | ${balance}$`
-    : `🎰 | ${slot1} ${slot2} ${slot3}\n💸 | خسرت ${bet}$\n💳 | ${balance}$`;
-  api.sendMessage(msg, threadID, messageID);
+	if (result.error) return api.sendMessage(`❌ ${result.error}`, threadID, messageID);
+
+	const { bet, spin, net, balance } = result;
+	const reels = spin.reels.map(r => r.emoji).join(" | ");
+
+	let verdict;
+	if (spin.multiplier === 0) verdict = "💀 لم تتطابق البكرات… خسرت";
+	else if (spin.multiplier < 2) verdict = `🟢 ${spin.line} — ربح صغير (x${spin.multiplier})`;
+	else if (spin.multiplier < 25) verdict = `🔥 ${spin.line} — ربح! (x${spin.multiplier})`;
+	else verdict = `👑 ${spin.line} — جاكبوت!! (x${spin.multiplier})`;
+
+	const netText = net >= 0 ? `+${eco.fmt(net)}$` : `-${eco.fmt(Math.abs(net))}$`;
+
+	return api.sendMessage(
+		`${ui.head("🎰", "SLOT", "السلوتس")}\n` +
+		`[ ${reels} ]\n` +
+		`${verdict}\n` +
+		`💰 ${netText} (راهنت ${eco.fmt(bet)}$)\n` +
+		eco.balanceLine(balance),
+		threadID, messageID
+	);
 };

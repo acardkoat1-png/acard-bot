@@ -1,9 +1,9 @@
 /**
  * /wordle — لعبة ووردل العربية (5 أحرف)
  * مسار الملف: scripts/cmds/wordle.js
- * قواعد اللعبة الأصلية: 🟩 الحرف في مكانه · 🟨 موجود لكن في مكان آخر · 🟥 غير موجود
+ * قواعد اللعبة: ✅ الحرف في مكانه · ⭐ موجود لكن في مكان آخر · ⬛ غير موجود
  * نسختان: /wordle open (للجميع) و/wordle closed (للشخص الذي بدأها فقط)
- * الدفع: نسبة مئوية متغيرة حسب الرصيد (تمرّ من اقتصاد البوت فيطبّق بونص الرتبة).
+ * الجوائز: مبالغ ثابتة تقل مع كثرة المحاولات، وبسقف يومي (النسبة من الرصيد كانت تضاعف الأموال أسّيًا).
  */
 const eco = require("../../func/economy.js");
 const ui = require("../../func/ui.js");
@@ -11,14 +11,13 @@ const ui = require("../../func/ui.js");
 const MAX_TRIES = 6;
 const WORD_LEN = 5;
 const MIN_BALANCE = 500;         // أقل رصيد لبدء جولة خاصة
-const WIN_PCT_TOP = 0.06;        // الفوز من أول محاولة
-const WIN_PCT_BOTTOM = 0.03;     // الفوز من آخر محاولة
-const WIN_PCT_STEP = 0.006;
-const LOSE_PCT = 0.02;           // خسارة (النسخة الخاصة)
+const PRIZES = [700, 560, 440, 340, 250, 170]; // الجائزة حسب رقم المحاولة الفائزة (1..6)
+const DAILY_WIN_CAP = 6;         // أقصى فوز بجائزة في اليوم
+const LOSE_PENALTY = 100;        // خسارة ثابتة في الجولة الخاصة
 const TIMEOUT_MS = 15 * 60 * 1000;
 
 // 🎯 قاعدة الكلمات: أكثر من 300 كلمة عربية من 5 أحرف
-const WORDS = [
+const BASE_WORDS = [
 	"مدرسة", "حديقة", "ملعقة", "مكتبة", "جميلة", "كبيرة", "صغيرة", "قديمة", "جديدة", "سريعة",
 	"بطيئة", "ضعيفة", "طويلة", "قصيرة", "واسعة", "عميقة", "سعيدة", "حزينة", "غريبة", "عجيبة",
 	"جماعة", "طالبة", "ممرضة", "معلمة", "مهندس", "طبيبة", "صيدلي", "محامي", "صحيفة", "إذاعة",
@@ -53,11 +52,20 @@ const WORDS = [
 	"عملات", "بضاعة", "مخزون", "توصيل", "طلبات", "خدمات", "تخفيض", "جوائز", "هدايا", "قسائم",
 	"كوبون"
 ];
+// دمج قاموس اللعبة مع القاموس الموسّع (func/wordle_words.js) بدون تكرار
+const WORDS = (() => {
+	const map = new Map();
+	for (const w of [...BASE_WORDS, ...require("../../func/wordle_words.js")]) {
+		const n = ui.norm(String(w).replace(/[\u064B-\u0652\u0670\u0640]/g, ""));
+		if (n.length === WORD_LEN && /^[\u0621-\u064A\u0629]+$/.test(n) && !map.has(n)) map.set(n, w);
+	}
+	return [...map.values()];
+})();
 
 // الكلمات مطبّعة + مجموعة للتحقق السريع
 const WORD_SET = new Set(WORDS.map(w => ui.norm(w)));
 
-const EMOJI = { green: "🟩", yellow: "🟨", red: "🟥" };
+const EMOJI = { green: "✅", yellow: "⭐", red: "⬛" };
 const ACTIVE = global.acardWordleGames || (global.acardWordleGames = new Map());
 
 /* ————————————————— أدوات ————————————————— */
@@ -106,9 +114,8 @@ function feedback(guess, answer) {
 	return res;
 }
 
-function pctFor(attempts) {
-	const pct = WIN_PCT_TOP - (attempts - 1) * WIN_PCT_STEP;
-	return Math.max(WIN_PCT_BOTTOM, Number(pct.toFixed(4)));
+function dayKey() {
+	return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Casablanca", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }
 
 /** يبني نص اللوحة (المربّعات معكوسة لتنطبق مع اتجاه القراءة من اليمين) */
@@ -139,7 +146,7 @@ function renderBoard(game) {
 	lines.push("━━━━━━━━━━━━━━━━━");
 	lines.push(`✍️ | خمّن كلمة من ${WORD_LEN} أحرف عربية بالردّ على هذه الرسالة`);
 	if (found.size) lines.push(`🔍 | حروف ظهرت: ${[...found].join(" ")}`);
-	lines.push("🟩 في مكانه · 🟨 موجود بمكان آخر · 🟥 غير موجود");
+	lines.push("✅ في مكانه · ⭐ موجود بمكان آخر · ⬛ غير موجود");
 	return lines.join("\n");
 }
 
@@ -171,7 +178,7 @@ module.exports = {
 
 	onStart: async function ({ message, event, args, usersData, commandName }) {
 		const { senderID, threadID } = event;
-		const action = normalize(args[0] || "");
+		const action = ui.norm(String(args[0] || ""));   // (normalize القديمة تحذف الحروف اللاتينية فكان /wordle open لا يعمل)
 
 		if (action === "stop" || action === "ايقاف" || action === "ايقاف") {
 			const game = ACTIVE.get(String(threadID));
@@ -265,15 +272,21 @@ module.exports = {
 		// فوز
 		if (solved) {
 			const attempts = game.guesses.length;
-			const pct = pctFor(attempts);
+			const prize = PRIZES[attempts - 1] || PRIZES[PRIZES.length - 1];
 			const payout = await eco.withWallet(usersData, senderID, async w => {
+				const today = dayKey();
+				const wd = w.data.wordle && typeof w.data.wordle === "object" ? w.data.wordle : {};
+				const wins = wd.day === today ? Number(wd.wins) || 0 : 0;
 				const before = w.money;
-				const base = Math.max(100, Math.floor(before * pct));
-				w.add(base);
+				let capped = false;
+				if (wins < DAILY_WIN_CAP) {
+					w.add(prize);
+					w.set("wordle", { day: today, wins: wins + 1 });
+				} else capped = true;
 				const credited = w.money - before;
 				w.recordGame("wordle", true);
-				w.best("biggestWin", credited);
-				return { credited, balance: w.money };
+				if (credited > 0) w.best("biggestWin", credited);
+				return { credited, balance: w.money, capped, left: Math.max(0, DAILY_WIN_CAP - wins - 1) };
 			});
 
 			clearGame(game);
@@ -283,7 +296,7 @@ module.exports = {
 				`${final}\n━━━━━━━━━━━━━━━━━\n`
 				+ `🎉 | أحسنت! الكلمة كانت: ${game.answerDisp}\n`
 				+ `${medals[attempts - 1] || "🏆"} | حللتها من المحاولة ${attempts}/${MAX_TRIES}\n`
-				+ `💰 | ربحت: +${eco.fmt(payout.credited)}$  (${Math.round(pct * 100)}%)\n`
+				+ (payout.capped ? `🔒 | بلغت حد الجوائز اليومي (${DAILY_WIN_CAP})، عد غدًا\n` : `💰 | ربحت: +${eco.fmt(payout.credited)}$  (متبقي اليوم: ${payout.left})\n`)
 				+ `💳 | رصيدك: ${eco.fmt(payout.balance)}$`
 			);
 		}
@@ -296,12 +309,12 @@ module.exports = {
 			if (game.mode === "closed") {
 				const after = await eco.withWallet(usersData, game.author, async w => {
 					const before = w.money;
-					const penalty = Math.max(50, Math.floor(before * LOSE_PCT));
+					const penalty = Math.min(before, LOSE_PENALTY);
 					w.add(-penalty);
 					w.recordGame("wordle", false);
 					return { penalty: before - w.money, balance: w.money };
 				});
-				tail = `💸 | خسرت: -${eco.fmt(after.penalty)}$  (${Math.round(LOSE_PCT * 100)}%)\n💳 | رصيدك: ${eco.fmt(after.balance)}$`;
+				tail = `💸 | خسرت: -${eco.fmt(after.penalty)}$\n💳 | رصيدك: ${eco.fmt(after.balance)}$`;
 			}
 			return message.reply(
 				`${final}\n━━━━━━━━━━━━━━━━━\n`

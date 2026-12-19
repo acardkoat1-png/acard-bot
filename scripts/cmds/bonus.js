@@ -15,6 +15,7 @@
 const fs = require("fs-extra");
 const path = require("path");
 const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
 
 module.exports.config = {
 	name: "bonus",
@@ -158,7 +159,7 @@ module.exports.onReaction = async function ({ api, event, usersData }) {
 		}
 		catch (error) { name = "عضو"; }
 		api.sendMessage(
-			`🎁 | مكافأة تفاعل!\n━━━━━━━━━━━━━━━━━━━\n` +
+			`${ui.head("🎁", "BONUS", "مكافأة تفاعل")}\n` +
 			`👤 | ${name}\n` +
 			`💰 | +${eco.fmt(config.amount)}$\n` +
 			`💡 | كل من يتفاعل مع منشورات الأدمن يأخذ نفس المبلغ`,
@@ -208,7 +209,7 @@ module.exports.onStart = async function ({ api, event, args, role }) {
 	}
 
 	return api.sendMessage(
-		`🎁 | مكافأة التفاعل\n━━━━━━━━━━━━━━━━━━━\n` +
+		`${ui.head("🎁", "BONUS", "مكافأة التفاعل")}\n` +
 		`📊 | الحالة: ${config.enable ? "✅ مفعّلة" : "⏸️ متوقفة"}\n` +
 		`💰 | المبلغ لكل متفاعل: ${eco.fmt(config.amount)}$\n` +
 		`⏳ | مدة صلاحية المنشور: ${config.windowHours} ساعة\n` +

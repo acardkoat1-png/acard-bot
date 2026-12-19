@@ -4,6 +4,7 @@
  */
 
 const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
 
 module.exports.config = {
 	name: "daily",
@@ -19,6 +20,7 @@ module.exports.config = {
 
 // المكافأة = الأساس حسب السلسلة، أو نسبة من رصيدك إن كان أكبر (نسبة متغيّرة حسب الرصيد)
 const DAILY_PCT = 0.04;
+const DAILY_CAP = 6000;   // سقف المكافأة (يمنع النمو الأسّي مع كِبَر الرصيد)
 const REWARDS = [400, 700, 1000, 1400, 1800, 2300, 3000];
 const COOLDOWN = 22 * 60 * 60 * 1000;
 const STREAK_WINDOW = 48 * 60 * 60 * 1000;
@@ -41,7 +43,7 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 		if (streak > 7) streak = 7;
 
 		const base = REWARDS[streak - 1];
-		const reward = Math.max(base, Math.floor(w.money * DAILY_PCT));
+		const reward = Math.min(DAILY_CAP, Math.max(base, Math.floor(w.money * DAILY_PCT)));
 		w.add(reward);
 		w.set("lastDaily", now);
 		w.set("dailyStreak", streak);
@@ -52,7 +54,7 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 
 	if (result.wait) {
 		return api.sendMessage(
-			`⏳ | أخذت مكافأتك بالفعل!\n━━━━━━━━━━━━━━━━━━━\n` +
+			`${ui.head("⏳", "WAIT", "أخذت مكافأتك بالفعل")}\n` +
 			`🔥 | سلسلتك الحالية: ${result.streak} يوم\n` +
 			`⏰ | عد بعد: ${eco.timeLeft(result.wait)}\n` +
 			eco.balanceLine(result.balance),
@@ -61,11 +63,11 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 	}
 
 	const nextDay = Math.min(result.streak + 1, 7);
-	const nextReward = Math.max(REWARDS[nextDay - 1], Math.floor(result.balance * DAILY_PCT));
+	const nextReward = Math.min(DAILY_CAP, Math.max(REWARDS[nextDay - 1], Math.floor(result.balance * DAILY_PCT)));
 	const chest = result.streak === 7 ? "\n👑 | أكملت أسبوعاً كاملاً! جائزة قصوى" : "";
 
 	return api.sendMessage(
-		`🎁 | المكافأة اليومية\n━━━━━━━━━━━━━━━━━━━\n` +
+		`${ui.head("🎁", "DAILY", "المكافأة اليومية")}\n` +
 		`🔥 | السلسلة: ${result.streak} / 7 يوم\n` +
 		`💰 | ربحت: +${eco.fmt(result.reward)}$\n` +
 		eco.balanceLine(result.balance) +

@@ -8,6 +8,7 @@ const path = require("path");
 const { createCanvas, loadImage } = require("canvas");
 const axios = require("axios");
 const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
 
 module.exports.config = {
 	name: "wallet",
@@ -255,7 +256,7 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 	const name = (me && me.name) || "عضو";
 
 	const caption =
-		`💰 | بطاقة المحفظة\n━━━━━━━━━━━━━━━━━━━\n` +
+		`${ui.head("💰", "WALLET", "بطاقة المحفظة")}\n` +
 		`👤 | ${name}\n` +
 		`💳 | الرصيد: ${eco.fmt(money)}$\n` +
 		`🎮 | الجولات: ${eco.fmt(played)} — الفوز: ${eco.fmt(won)} (${winRate}%)\n` +

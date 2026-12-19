@@ -180,7 +180,7 @@ async function showBoard(api, message, event, usersData, board) {
 module.exports = {
 	config: {
 		name: "tops",
-		aliases: ["طوب", "لوحات", "الصداره", "top"],
+		aliases: ["طوب", "لوحات", "الصداره"],
 		version: "1.0",
 		author: "Acard",
 		countDown: 6,

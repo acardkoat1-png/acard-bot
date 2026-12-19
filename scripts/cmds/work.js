@@ -4,6 +4,7 @@
  */
 
 const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
 
 module.exports.config = {
 	name: "work",
@@ -19,6 +20,7 @@ module.exports.config = {
 
 // الأجر = الحد الأدنى للمهنة، أو نسبة من رصيدك إن كان أكبر (نسبة متغيّرة حسب الرصيد)
 const WORK_PCT = 0.03;
+const WORK_CAP = 900;     // سقف الأجر الأساسي (قبل ×2.5 للعمل الممتاز)
 
 const JOBS = [
 	{ name: "سائق طاكسي", min: 180, max: 420, emoji: "🚕" },
@@ -42,7 +44,7 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 
 		const job = eco.pick(JOBS);
 		const base = eco.rint(job.min, job.max);
-		let pay = Math.max(base, Math.floor(w.money * WORK_PCT));
+		let pay = Math.min(WORK_CAP, Math.max(base, Math.floor(w.money * WORK_PCT)));
 		const critical = Math.random() < 0.08;
 		if (critical) pay = Math.floor(pay * 2.5);
 
@@ -56,7 +58,7 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 
 	if (result.wait) {
 		return api.sendMessage(
-			`😴 | أنت متعب… ارتح قليلاً\n━━━━━━━━━━━━━━━━━━━\n` +
+			`${ui.head("😴", "TIRED", "أنت متعب… ارتح قليلاً")}\n` +
 			`⏰ | يمكنك العمل مجدداً بعد: ${eco.timeLeft(result.wait)}\n` +
 			eco.balanceLine(result.balance),
 			threadID, messageID
@@ -64,7 +66,7 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 	}
 
 	return api.sendMessage(
-		`💼 | انتهت وردية العمل\n━━━━━━━━━━━━━━━━━━━\n` +
+		`${ui.head("💼", "WORK", "انتهت وردية العمل")}\n` +
 		`${result.job.emoji} | المهنة: ${result.job.name}\n` +
 		`💰 | الأجر: +${eco.fmt(result.pay)}$${result.critical ? "  ⚡ (عمل ممتاز ×2.5)" : ""}\n` +
 		eco.balanceLine(result.balance) +

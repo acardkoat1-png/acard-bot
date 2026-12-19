@@ -1,68 +1,81 @@
-module.exports = {
-  config: {
-    name: "roulette",
-    aliases: ["روليت", "rl"],
-    version: "5.0",
-    author: "Acard",
-    countDown: 5,
-    role: 0,
-    shortDescription: { ar: "🎰 الروليت الروسي - رهان متدرج" },
-    category: "economy",
-    guide: { ar: "{pn} : العب الروليت\n{pn} @منشن : ألقِ اللوم على شخص آخر" }
-  },
+/**
+ * /roulette — الروليت الروسي
+ * مسار الملف: scripts/cmds/roulette.js
+ * ست طلقات متساوية الاحتمال، مردود متوقع ≈ 93% (لا يمكن ربح المال بلا نهاية).
+ * يلعب الشخص برصيده فقط، ولا يمكن إشراك شخص آخر.
+ */
 
-  langs: {
-    ar: {
-      noBalance: "❌ | رصيدك غير كاف!\n💳 | رصيدك: %1$\n💰 | تحتاج: %2$ للعب",
-      death: "💀 | BANG! رصيدك صفر!\n🪦 | %1 أفلس!\n💸 | خسر: %2$",
-      half: "😞 | طلقة في الكتف!\n🏥 | %1 أصيب!\n💸 | خسر: %2$\n💳 | الرصيد: %3$",
-      draw: "😐 | طلقة فارغة!\n⚖️ | %1 تعادل!\n💳 | الرصيد: %2$",
-      win1: "🟡 | طلقة ذهبية!\n💰 | %1 ربح %2$\n💳 | الرصيد: %3$",
-      win2: "🟢 | طلقة فضية!\n💎 | %1 ربح %2$\n💳 | الرصيد: %3$",
-      jackpot: "🔥 | JACKPOT!\n💥 | %1 ربح %2$\n💳 | الرصيد: %3$"
-    }
-  },
+const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
 
-  onStart: async function ({ message, event, args, usersData, getLang }) {
-    const { senderID, threadID, mentions } = event;
-    let playerID = senderID;
-    let playerName;
-    if (Object.keys(mentions).length > 0) { playerID = Object.keys(mentions)[0]; playerName = mentions[playerID]; }
-    else { const u = await usersData.get(senderID); playerName = u?.name || "لاعب"; }
+module.exports.config = {
+	name: "roulette",
+	aliases: ["روليت", "rl"],
+	version: "6.0",
+	author: "Acard",
+	countDown: 8,
+	role: 0,
+	category: "economy",
+	shortDescription: "الروليت الروسي: ست طلقات ومردود عادل 93%",
+	guide: { ar: "{pn} <المبلغ>\n   مثال: {pn} 500\n   {pn} all — تراهن بأقصى مبلغ مسموح" }
+};
 
-    const userData = await usersData.get(playerID);
-    const balance = userData?.data?.money ?? 100;
+// ست طلقات متساوية: مجموع المضاعفات 5.6 ÷ 6 = 93.3%
+const CHAMBERS = [
+	{ m: 0, emoji: "💀", text: "BANG! أُصبت… خسرت رهانك" },
+	{ m: 0, emoji: "💥", text: "الطلقة أصابت الكتف… خسرت رهانك" },
+	{ m: 0.6, emoji: "🩹", text: "نجوت بجرح خفيف… استعدت 60% من رهانك" },
+	{ m: 1, emoji: "😮‍💨", text: "طلقة فارغة… تعادل واسترجعت رهانك" },
+	{ m: 1.5, emoji: "🥈", text: "طلقة فضية! ربحت x1.5" },
+	{ m: 2.5, emoji: "🥇", text: "طلقة ذهبية! ربحت x2.5" }
+];
 
-    // ✅ رهان متدرج حسب الرصيد
-    let bet;
-    if (balance < 10000) bet = 1000;
-    else if (balance < 100000) bet = 10000;
-    else if (balance < 1000000) bet = 50000;
-    else bet = 100000;
+module.exports.onStart = async function ({ api, event, args, usersData }) {
+	const { senderID, threadID, messageID } = event;
+	const parsed = eco.parseAmount(args[0]);
 
-    if (balance < bet) return message.reply(getLang("noBalance", balance, bet));
+	if (parsed === null) {
+		return api.sendMessage(
+			`${ui.head("🔫", "ROULETTE", "الروليت الروسي")}\n` +
+			`📌 الاستخدام: roulette <المبلغ>\n` +
+			`💡 الحد الأدنى ${eco.MIN_BET}$ — أقصى رهان 20% من رصيدك\n` +
+			`🎲 ست طلقات: خسارتان · جرح · فارغة · فضية · ذهبية\n` +
+			`🎯 مثال: roulette 500`,
+			threadID, messageID
+		);
+	}
 
-    const mentionText = playerID !== senderID ? `@${playerName}` : playerName;
-    await message.reply({
-      body: `🎰 | الـــروليـــت الـــروســـي\n━━━━━━━━━━━━━━━━━━━\n💀 0 = إفلاس | 🤏 1 = نصف | 😐 2 = تعادل\n🟡 3 = ربح | 🟢 4 = كبير | 🔥 5 = ضخم\n💰 | الرهان: ${bet.toLocaleString()}$\n━━━━━━━━━━━━━━━━━━━\n🎯 | جارٍ التدوير...\n🔫 | الكلبة نحو ${mentionText}`,
-      mentions: playerID !== senderID ? [{ id: playerID, tag: playerName }] : []
-    });
+	const result = await eco.withWallet(usersData, senderID, async (w) => {
+		const maxBet = Math.max(eco.MIN_BET, Math.floor(w.money * 0.2));
+		const bet = parsed === "all" ? maxBet : parsed;
 
-    await new Promise(resolve => setTimeout(resolve, 3000));
+		if (bet < eco.MIN_BET) return { error: `الحد الأدنى للرهان هو ${eco.MIN_BET}$` };
+		if (bet > maxBet) return { error: `أقصى رهان مسموح: ${eco.fmt(maxBet)}$ (20% من رصيدك)` };
+		if (w.money < bet) return { error: "رصيدك غير كافٍ لهذا الرهان" };
 
-    const bullet = Math.floor(Math.random() * 6);
-    let newBalance, msg;
+		const chamber = CHAMBERS[eco.rint(0, CHAMBERS.length - 1)];
+		const payout = Math.floor(bet * chamber.m);
+		const net = payout - bet;
 
-    switch (bullet) {
-      case 0: newBalance = 0; msg = getLang("death", playerName, bet); break;
-      case 1: newBalance = balance - Math.floor(bet / 2); msg = getLang("half", playerName, Math.floor(bet / 2), newBalance); break;
-      case 2: newBalance = balance; msg = getLang("draw", playerName, newBalance); break;
-      case 3: newBalance = balance + bet; msg = getLang("win1", playerName, bet, newBalance); break;
-      case 4: newBalance = balance + bet * 3; msg = getLang("win2", playerName, bet * 3, newBalance); break;
-      case 5: newBalance = balance + bet * 6; msg = getLang("jackpot", playerName, bet * 6, newBalance); break;
-    }
+		w.add(net);
+		w.recordGame("roulette", net > 0);
+		if (net > 0) w.best("biggestWin", net);
 
-    await usersData.set(playerID, { ...userData, data: { ...userData.data, money: newBalance } });
-    return message.reply(msg);
-  }
+		return { bet, chamber, net, balance: w.money };
+	});
+
+	if (result.error) return api.sendMessage(`❌ ${result.error}`, threadID, messageID);
+
+	const { bet, chamber, net, balance } = result;
+	const netText = net >= 0 ? `+${eco.fmt(net)}$` : `-${eco.fmt(Math.abs(net))}$`;
+
+	await api.sendMessage(`${ui.head("🔫", "ROULETTE", "الروليت الروسي")}\n🌀 تُدار الأسطوانة…`, threadID, messageID);
+	setTimeout(() => {
+		api.sendMessage(
+			`${chamber.emoji} ${chamber.text}\n` +
+			`💰 ${netText} (راهنت ${eco.fmt(bet)}$)\n` +
+			eco.balanceLine(balance),
+			threadID
+		);
+	}, 2500);
 };

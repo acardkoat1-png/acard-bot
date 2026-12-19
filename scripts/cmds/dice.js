@@ -5,6 +5,7 @@
  */
 
 const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
 
 module.exports.config = {
 	name: "dice",
@@ -41,7 +42,7 @@ module.exports.onStart = async function ({ api, event, args, usersData }) {
 
 	if (parsed === null || !pick) {
 		return api.sendMessage(
-			`🎲 | حجر النرد\n━━━━━━━━━━━━━━━━━━━\n` +
+			`${ui.head("🎲", "DICE", "حجر النرد")}\n` +
 			`📌 | الاستخدام: dice <المبلغ> <توقعك>\n` +
 			`🎯 | رقم محدد (1-6) = 5.7x\n` +
 			`🎯 | كبير (4،5،6) أو صغير (1،2،3) = 1.9x\n` +
@@ -88,7 +89,7 @@ module.exports.onStart = async function ({ api, event, args, usersData }) {
 	const netText = net >= 0 ? `+${eco.fmt(net)}$` : `-${eco.fmt(Math.abs(net))}$`;
 
 	return api.sendMessage(
-		`🎲 | حجر النرد\n━━━━━━━━━━━━━━━━━━━\n` +
+		`${ui.head("🎲", "DICE", "حجر النرد")}\n` +
 		`${die} | النتيجة: ${roll}   (توقعك: ${pick.label})\n` +
 		`${text}\n` +
 		`💰 | ${netText} (راهنت ${eco.fmt(bet)}$)\n` +

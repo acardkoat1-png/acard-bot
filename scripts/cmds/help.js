@@ -171,7 +171,24 @@ async function send(message, text, state) {
 	}
 }
 
+function hideCommands(names) {
+	const list = hiddenStore.data.hidden;
+	let n = 0;
+	for (const name of names) if (!list.includes(name)) { list.push(name); n++; }
+	hiddenStore.save();
+	return n;
+}
+
+function unhideCommands(names) {
+	const before = hiddenStore.data.hidden.length;
+	hiddenStore.data.hidden = hiddenStore.data.hidden.filter(x => !names.includes(x));
+	hiddenStore.save();
+	return before - hiddenStore.data.hidden.length;
+}
+
 module.exports = {
+	hideCommands,
+	unhideCommands,
 	config: {
 		name: "help",
 		aliases: ["اوامر", "مساعدة"],

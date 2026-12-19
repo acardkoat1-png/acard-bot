@@ -5,6 +5,7 @@
  */
 
 const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
 
 module.exports.config = {
 	name: "bet",
@@ -26,7 +27,7 @@ module.exports.onStart = async function ({ api, event, args, usersData }) {
 
 	if (parsed === null) {
 		return api.sendMessage(
-			`🎰 | عجلة الحظ\n━━━━━━━━━━━━━━━━━━━\n` +
+			`${ui.head("🎰", "LUCKY WHEEL", "عجلة الحظ")}\n` +
 			`📌 | الاستخدام: bet <المبلغ>\n` +
 			`💡 | الحد الأدنى: ${eco.MIN_BET}$ — أقصى رهان: 20% من رصيدك\n` +
 			`🎲 | مثال: bet 500`,
@@ -70,7 +71,7 @@ module.exports.onStart = async function ({ api, event, args, usersData }) {
 	const netText = net >= 0 ? `+${eco.fmt(net)}$` : `-${eco.fmt(Math.abs(net))}$`;
 
 	const message =
-		`${icon} | عجلة الحظ\n━━━━━━━━━━━━━━━━━━━\n` +
+		`${ui.head(icon, "LUCKY WHEEL", "عجلة الحظ")}\n` +
 		`🎲 | رميتك: ${spin.roll} / ${spin.faces}\n` +
 		`${verdict}\n` +
 		`🎯 | ${spin.label} — ${spin.multiplier}x\n` +

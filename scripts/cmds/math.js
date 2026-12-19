@@ -1,88 +1,101 @@
 /**
- * /hunter — لعبة الصياد (اكتب الكلمة قبل انتهاء الوقت)
+ * /hunter — لعبة الصياد: اكتب الكلمة قبل انتهاء الوقت
  * مسار الملف: scripts/cmds/math.js
- * الدفع نسبة متغيرة حسب الرصيد، وكل الحركات تمرّ من الاقتصاد (بونص الرتبة + قفل).
+ * جائزة صغيرة + انتظار 30 دقيقة بين كل جولتين (لا يمكن تحويلها إلى مطبعة نقود).
  */
+
 const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
 
-const WIN_PCT = 0.06;   // ربح 6% من الرصيد
-const LOSE_PCT = 0.04;  // خسارة 4% من الرصيد
-const MIN_STAKE = 200;
-const TIMEOUT_MS = 10000;
+module.exports.config = {
+	name: "hunter",
+	aliases: ["sayd", "صياد", "صيد"],
+	version: "3.0",
+	author: "Acard",
+	countDown: 5,
+	role: 0,
+	category: "economy",
+	shortDescription: "لعبة الصياد: اكتب الكلمة بسرعة واربح جائزة صغيرة",
+	guide: { ar: "{pn}\n   تظهر كلمة، اكتبها خلال 10 ثوانٍ بالرد على رسالة البوت" }
+};
 
-module.exports = {
-	config: {
-		name: "hunter",
-		aliases: ["sayd", "صياد", "صيد"],
-		version: "3.0",
-		author: "Acard",
-		role: 0,
-		category: "economy",
-		shortDescription: "🎯 لعبة الصياد — اكتب الكلمة قبل انتهاء الوقت (ربح 6% / خسارة 4%)",
-		countDown: 5
-	},
+const COOLDOWN = 30 * 60 * 1000;
+const WORDS = ["ثعلب", "نجمة", "قمر", "شمس", "بحر", "جبل", "وردة", "كتاب", "قلم", "باب", "نافذة", "حديقة", "مدرسة", "مستشفى", "سيارة", "طائرة", "قطار", "سفينة", "دراجة", "طريق", "أسد", "نمر", "فيل", "زرافة", "بطريق", "دلفين", "نسر", "صقر", "حمامة", "عصفور", "تفاح", "برتقال", "عنب", "موز", "فراولة", "مانجو", "بطيخ", "رمان", "ليمون", "خوخ", "أحمر", "أزرق", "أخضر", "أصفر", "بنفسجي", "ذهبي", "فضي", "أبيض", "أسود"];
+const settled = new Set();
 
-	langs: {
-		ar: {
-			noBalance: "❌ | رصيدك غير كافٍ!\n💳 | رصيدك الحالي: %1$\n📌 | تحتاج %2$ على الأقل للصيد",
-			gameStart: "🎯 | لــعــبــة الــصــيــاد\n━━━━━━━━━━━━━━━━━\n✍️ | اكتب هذه الكلمة بسرعة:\n\n           🎯 %1\n\n━━━━━━━━━━━━━━━━━\n⏱ | لديك 10 ثوانٍ فقط!\n💰 | الجائزة: +%2$\n❌ | الخطأ: -%3$",
-			win: "🎉 | صــيــاد مــاهــر!\n━━━━━━━━━━━━━━━━━\n✅ | أحسنت! كتبتها بشكل صحيح\n💰 | ربحت: +%1$\n💳 | رصيدك: %2$",
-			lose: "❌ | فــاتــك الــهــدف!\n━━━━━━━━━━━━━━━━━\n💸 | الكلمة كانت: %1\n💸 | خسرت: -%2$\n💳 | رصيدك: %3$",
-			timeout: "⏰ | انــتــهى الــوقــت!\n━━━━━━━━━━━━━━━━━\n💸 | الكلمة كانت: %1\n💸 | خسرت: -%2$\n💳 | رصيدك: %3$"
-		}
-	},
+function rewardFor(balance) {
+	if (balance < 10000) return { prize: 150, penalty: 50 };
+	if (balance < 100000) return { prize: 120, penalty: 60 };
+	if (balance < 1000000) return { prize: 90, penalty: 70 };
+	return { prize: 60, penalty: 80 };
+}
 
-	onStart: async function ({ message, event, usersData, getLang }) {
-		const { senderID } = event;
-		const balance = await eco.withWallet(usersData, senderID, async (w) => w.money);
+module.exports.onStart = async function ({ message, event, usersData }) {
+	const { senderID } = event;
 
-		if (balance < MIN_STAKE) return message.reply(getLang("noBalance", eco.fmt(balance), eco.fmt(MIN_STAKE)));
+	const start = await eco.withWallet(usersData, senderID, async (w) => {
+		const cd = w.cooldown("hunter", COOLDOWN);
+		if (!cd.ok) return { wait: cd.left };
+		const r = rewardFor(w.money);
+		w.mark("hunter");
+		return { ...r };
+	});
 
-		const bonus = Math.max(100, Math.floor(balance * WIN_PCT));
-		const penalty = Math.max(50, Math.floor(balance * LOSE_PCT));
-
-		const words = ["ثعلب", "نجمة", "قمر", "شمس", "بحر", "جبل", "وردة", "كتاب", "قلم", "باب", "نافذة", "حديقة", "مدرسة", "مستشفى", "سيارة", "طائرة", "قطار", "سفينة", "دراجة", "طريق", "أسد", "نمر", "فيل", "زرافة", "بطريق", "دلفين", "نسر", "صقر", "حمامة", "عصفور", "تفاح", "برتقال", "عنب", "موز", "فراولة", "مانجو", "بطيخ", "رمان", "ليمون", "خوخ", "أحمر", "أزرق", "أخضر", "أصفر", "بنفسجي", "ذهبي", "فضي", "أبيض", "أسود"];
-		const targetWord = eco.pick(words);
-		const gameMsg = await message.reply(getLang("gameStart", targetWord, eco.fmt(bonus), eco.fmt(penalty)));
-
-		global.GoatBot.onReply.set(gameMsg.messageID, {
-			commandName: "hunter", messageID: gameMsg.messageID,
-			targetWord, author: senderID, bonus, penalty
-		});
-
-		setTimeout(async () => {
-			if (!global.GoatBot.onReply.has(gameMsg.messageID)) return;
-			global.GoatBot.onReply.delete(gameMsg.messageID);
-			const after = await eco.withWallet(usersData, senderID, async (w) => {
-				w.add(-penalty);
-				w.recordGame("hunter", false);
-				return w.money;
-			});
-			message.reply(getLang("timeout", targetWord, eco.fmt(penalty), eco.fmt(after)));
-		}, TIMEOUT_MS);
-	},
-
-	onReply: async function ({ message, event, usersData, Reply, getLang }) {
-		const { senderID, body } = event;
-		const { targetWord, author, bonus, penalty } = Reply;
-		if (senderID !== author) return;
-		global.GoatBot.onReply.delete(Reply.messageID);
-
-		if (body.trim() === targetWord) {
-			const after = await eco.withWallet(usersData, senderID, async (w) => {
-				w.add(bonus);
-				w.recordGame("hunter", true);
-				w.best("biggestWin", bonus);
-				return w.money;
-			});
-			return message.reply(getLang("win", eco.fmt(bonus), eco.fmt(after)));
-		}
-
-		const after = await eco.withWallet(usersData, senderID, async (w) => {
-			w.add(-penalty);
-			w.recordGame("hunter", false);
-			return w.money;
-		});
-		return message.reply(getLang("lose", targetWord, eco.fmt(penalty), eco.fmt(after)));
+	if (start.wait) {
+		return message.reply(`${ui.head("🎯", "HUNTER", "الصياد")}\n⏳ يمكنك اللعب بعد ${eco.timeLeft(start.wait)}`);
 	}
+
+	const word = WORDS[Math.floor(Math.random() * WORDS.length)];
+	const info = await ui.replyInfo(message,
+		`${ui.head("🎯", "HUNTER", "الصياد")}\n` +
+		`✍️ اكتب هذه الكلمة بالرد على هذه الرسالة:\n\n` +
+		`        「 ${word} 」\n\n` +
+		`⏱ لديك 10 ثوانٍ\n` +
+		`💰 الجائزة: +${start.prize}$  ·  الخطأ: -${start.penalty}$`
+	);
+	if (!info || !info.messageID) return;
+
+	global.GoatBot.onReply.set(info.messageID, {
+		commandName: "hunter", messageID: info.messageID, author: String(senderID),
+		word, prize: start.prize, penalty: start.penalty
+	});
+
+	setTimeout(async () => {
+		if (settled.has(info.messageID) || !global.GoatBot.onReply.has(info.messageID)) return;
+		settled.add(info.messageID);
+		global.GoatBot.onReply.delete(info.messageID);
+		const res = await eco.withWallet(usersData, senderID, async (w) => {
+			const loss = Math.min(w.money, start.penalty);
+			w.add(-loss);
+			w.recordGame("hunter", false);
+			return { loss, balance: w.money };
+		});
+		message.reply(`⏰ ${ui.bold("TIME UP")}\nانتهى الوقت! الكلمة كانت: ${word}\n💸 -${res.loss}$\n${eco.balanceLine(res.balance)}`);
+	}, 10000);
+};
+
+module.exports.onReply = async function ({ message, event, usersData, Reply }) {
+	const { senderID, body } = event;
+	if (String(senderID) !== String(Reply.author)) return;
+	if (settled.has(Reply.messageID)) return;
+	settled.add(Reply.messageID);
+	global.GoatBot.onReply.delete(Reply.messageID);
+
+	const correct = String(body || "").trim() === Reply.word;
+	const res = await eco.withWallet(usersData, senderID, async (w) => {
+		if (correct) {
+			w.add(Reply.prize);
+			w.recordGame("hunter", true);
+			return { delta: Reply.prize, balance: w.money };
+		}
+		const loss = Math.min(w.money, Reply.penalty);
+		w.add(-loss);
+		w.recordGame("hunter", false);
+		return { delta: -loss, balance: w.money };
+	});
+
+	if (correct) {
+		return message.reply(`🎉 ${ui.bold("NICE")}\nصياد ماهر! كتبتها صحيحة\n💰 +${res.delta}$\n${eco.balanceLine(res.balance)}`);
+	}
+	return message.reply(`❌ ${ui.bold("MISSED")}\nفاتك الهدف! الكلمة كانت: ${Reply.word}\n💸 ${res.delta}$\n${eco.balanceLine(res.balance)}`);
 };

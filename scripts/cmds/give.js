@@ -4,6 +4,7 @@
  */
 
 const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
 
 module.exports.config = {
 	name: "give",
@@ -38,7 +39,7 @@ module.exports.onStart = async function ({ api, event, args, usersData }) {
 
 	if (!targetID) {
 		return api.sendMessage(
-			`💸 | تحويل المال\n━━━━━━━━━━━━━━━━━━━\n` +
+			`${ui.head("💸", "TRANSFER", "تحويل المال")}\n` +
 			`📌 | ردّ على رسالة الشخص ثم اكتب: give 500\n` +
 			`📌 | أو منشنه: give 500 @الاسم\n` +
 			`💰 | يمكنك: all (الكل) أو half (النصف)\n` +
@@ -105,7 +106,7 @@ module.exports.onStart = async function ({ api, event, args, usersData }) {
 	api.sendMessage(
 		{
 			body:
-				`📥 | وصلك تحويل!\n━━━━━━━━━━━━━━━━━━━\n` +
+				`${ui.head("📥", "RECEIVED", "وصلك تحويل")}\n` +
 				`👤 | من: ${senderName}\n` +
 				`💰 | المبلغ: +${eco.fmt(amount)}$\n` +
 				eco.balanceLine(moved.to.balance),
@@ -115,7 +116,7 @@ module.exports.onStart = async function ({ api, event, args, usersData }) {
 	);
 
 	return api.sendMessage(
-		`✅ | تم التحويل بنجاح\n━━━━━━━━━━━━━━━━━━━\n` +
+		`${ui.head("✅", "DONE", "تم التحويل بنجاح")}\n` +
 		`📤 | إلى: ${targetName}\n` +
 		`💰 | المبلغ: ${eco.fmt(amount)}$\n` +
 		eco.balanceLine(moved.from.balance),

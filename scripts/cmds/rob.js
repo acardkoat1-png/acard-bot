@@ -7,6 +7,7 @@
  */
 
 const eco = require("../../func/economy.js");
+const ui = require("../../func/ui.js");
 
 module.exports.config = {
 	name: "rob",
@@ -35,7 +36,7 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 
 	if (!targetID) {
 		return api.sendMessage(
-			`🥷 | السرقة\n━━━━━━━━━━━━━━━━━━━\n` +
+			`${ui.head("🥷", "ROB", "السرقة")}\n` +
 			`📌 | ردّ على رسالة الشخص أو منشنه\n` +
 			`🎯 | نسبة النجاح: 30%\n` +
 			`💰 | عند النجاح: 3% من رصيده (بحد أقصى ${eco.fmt(STEAL_MAX)}$)\n` +
@@ -89,7 +90,7 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 		});
 
 		return api.sendMessage(
-			`🥷 | عملية ناجحة!\n━━━━━━━━━━━━━━━━━━━\n` +
+			`${ui.head("🥷", "SUCCESS", "عملية ناجحة")}\n` +
 			`🎯 | الضحية: ${victimName}\n` +
 			`💰 | سرقت: +${eco.fmt(amount)}$\n` +
 			eco.balanceLine(moved.to.balance),
@@ -106,7 +107,7 @@ module.exports.onStart = async function ({ api, event, usersData }) {
 	});
 
 	return api.sendMessage(
-		`🚨 | فشلت السرقة!\n━━━━━━━━━━━━━━━━━━━\n` +
+		`${ui.head("🚨", "BUSTED", "فشلت السرقة")}\n` +
 		`👮 | ${victimName} انتبه لك واتصل بالشرطة\n` +
 		`💸 | غرامة: -${eco.fmt(caught.fine)}$\n` +
 		eco.balanceLine(caught.balance) +
