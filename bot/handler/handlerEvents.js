@@ -66,7 +66,7 @@ function createGetText2(langCode, pathCustomLang, prefix, command) {
 	catch (e) { customLang = {}; }
 	if (command.langs || customLang || {}) {
 		getText2 = function (key, ...args) {
-			let lang = command.langs?.[langCode]?.[key] || customLang[key] || "";
+			let lang = command.langs?.[langCode]?.[key] || customLang[key] || command.langs?.ar?.[key] || command.langs?.en?.[key] || Object.values(command.langs || {}).map(l => l?.[key]).find(Boolean) || "";
 			lang = replaceShortcutInLang(lang, prefix, commandName);
 			for (let i = args.length - 1; i >= 0; i--) lang = lang.replace(new RegExp(`%${i + 1}`, "g"), args[i]);
 			return lang || `❌ Can't find text`;
