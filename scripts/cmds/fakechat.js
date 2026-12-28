@@ -3,7 +3,7 @@ const path = require("path");
 const fetch = require("node-fetch");
 const { createCanvas, loadImage } = require("canvas");
 
-const balancePath = __dirname + "/coinxbalance.json";
+const balancePath = process.cwd() + "/database/data/coinxbalance.json";
 if (!fs.existsSync(balancePath))
   fs.writeFileSync(balancePath, JSON.stringify({}, null, 2));
 

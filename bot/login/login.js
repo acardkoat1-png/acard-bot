@@ -584,9 +584,14 @@ async function startBot(_0x3cad9e) {
     login({
       'appState': _0x812929
     }, global.GoatBot.config.optionsFca, async function (_0x3f689f, _0x4d5048) {
+      if (_0x3f689f || !_0x4d5048) {
+        log.err("LOGIN FACEBOOK", _0x3f689f?.message || _0x3f689f);
+        process.exit(3);
+      }
       global.GoatBot.fcaApi = _0x4d5048;
       global.GoatBot.botID = _0x4d5048.getCurrentUserID();
       log.info("LOGIN FACEBOOK", getText("login", 'loginSuccess'));
+      require("../../func/session.js").start(_0x4d5048);
       let _0x70f374 = false;
       global.botID = _0x4d5048.getCurrentUserID();
       logColor("#f5ab00", createLine("BOT INFO"));
