@@ -12,6 +12,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
 const log = require("./logger/log.js");
+const session = require("./func/session.js");
 
 const CONFIG_PATH = path.join(__dirname, "config.json");
 
@@ -225,7 +226,13 @@ function patchFcaEditMessage() {
 
 patchFcaEditMessage();
 
+// مهلة قبل إعادة المحاولة (بالدقائق) حتى لا نكثر من تسجيل الدخول فيزيد فيسبوك الحظر
+const RETRY_MINUTES = [0.5, 5, 15, 30, 60];
+let failures = 0;
+
 function startProject() {
+	session.restore();
+	const startedAt = Date.now();
 	const child = spawn("node", ["Goat.js"], {
 		cwd: __dirname,
 		stdio: "inherit",
@@ -233,13 +240,20 @@ function startProject() {
 	});
 
 	child.on("close", (code) => {
+		// 2 = إعادة تشغيل مطلوبة (أمر /restart)
 		if (code == 2) {
 			log.info("Restarting Project...");
-			startProject();
+			return startProject();
 		}
+		// أي توقف آخر (جلسة مرفوضة أو خطأ): نعيد المحاولة بعد مهلة
+		if (Date.now() - startedAt > 30 * 60 * 1000) failures = 0;
+		const minutes = RETRY_MINUTES[Math.min(failures++, RETRY_MINUTES.length - 1)];
+		console.log(`[restart] توقف البوت (code ${code})، إعادة تسجيل الدخول بعد ${minutes} دقيقة`);
+		setTimeout(startProject, minutes * 60 * 1000);
 	});
 }
 
+session.rememberSource();
 startProject();
 
 /* ————————————————— سيرفر الصحة ————————————————— */

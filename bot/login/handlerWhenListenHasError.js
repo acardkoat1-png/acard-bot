@@ -107,4 +107,12 @@ module.exports = async function ({ api, threadModel, userModel, dashBoardModel, 
 
 	/* AND YOU CAN CUSTOM YOUR CODE HERE */
 
+	// فيسبوك أوقف الجلسة: المكتبة تغلق الاتصال ويبقى البوت ميتًا.
+	// نخرج ليعيد index.js تسجيل الدخول، وعند الدخول تتجاوز المكتبة إشعار "Dismiss" تلقائيًا.
+	if (error?.type === "account_inactive") {
+		require("../../func/session.js").stop();
+		log.warn("SESSION", `${error.reason}: إعادة تسجيل الدخول`);
+		process.exit(3);
+	}
+
 };
